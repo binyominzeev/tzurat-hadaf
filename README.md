@@ -67,20 +67,23 @@ visszatöltődnek. Az egyidejű módosításoknál az utolsó mentés érvényes
 másik eszköz módosításai oldalfrissítéskor töltődnek be. Sem a korábbi
 `config.ui.yaml`, sem a vendégadatok nem kerülnek automatikusan a fiókba.
 
-A Pocket ID adminfelületén hozz létre egy OIDC klienst, a visszatérési URL-t
-pedig pontosan az alkalmazás kezdőoldalára állítsd (a záró `/` is szükséges).
-Indítás előtt állítsd be:
+A beállításokhoz másold le az `.env.example` fájlt `.env` néven, majd add meg
+a szerver portját és a Pocket ID adatait. A Pocket ID adminfelületén hozz létre
+egy OIDC klienst, a visszatérési URL-t pedig pontosan az alkalmazás
+kezdőoldalára állítsd (a záró `/` is szükséges):
 
 ```bash
-export OIDC_ISSUER=https://auth.binjomin.hu
-export OIDC_CLIENT_ID='a-kliens-azonositoja'
-export OIDC_CLIENT_SECRET='a-kliens-titka'
-export OIDC_REDIRECT_URI=https://pelda.hu/
+cp .env.example .env
+chmod 600 .env
+# Szerkeszd a .env fájlban a PORT és OIDC_* értékeket.
 python app.py
 ```
 
 Helyi teszteléshez a regisztrált visszatérési URL lehet
-`http://127.0.0.1:8080/`. A titkot ne tedd forráskódba vagy verziókezelésbe.
+`http://127.0.0.1:8080/`; ha más a `PORT`, ezt az URL-ben is módosítani kell.
+Az alkalmazás a projektkönyvtárban lévő `.env` fájlt olvassa be; a már
+beállított környezeti változók elsőbbséget élveznek. Az alapértelmezett port
+`8080`. A `.env` fájlt ne tedd verziókezelésbe.
 Hiányzó kliensbeállításoknál a vendégmód működik, de a belépés nem érhető el.
 A NiceGUI szerveroldali OIDC Authorization Code + PKCE folyamatot használ,
 és ellenőrzi az aláírt ID-token kibocsátóját, célközönségét és nonce-át.
@@ -91,9 +94,9 @@ A szerver a `.data/` könyvtárban tárolja a fiókadatokat, a munkameneteket é
 az aláíró kulcsot. A könyvtár legyen tartós és kizárólag a szerver felhasználója
 számára hozzáférhető. A munkamenetek helye `NICEGUI_STORAGE_PATH` változóval
 felülírható; ilyenkor az ottani adatok védelméről is gondoskodni kell.
-Opcionálisan `STORAGE_SECRET` környezeti változóval is megadható egy legalább
+Opcionálisan az `.env` fájlban a `STORAGE_SECRET` értékével is megadható egy legalább
 32 karakteres, tartós aláíró kulcs. Éles használathoz HTTPS-es reverse proxy
-szükséges, amely a WebSocket-kapcsolatokat is továbbítja a `127.0.0.1:8080`
+szükséges, amely a WebSocket-kapcsolatokat is továbbítja a `127.0.0.1:PORT`
 címre. A frontend és a backend azonos originen fut, külön CORS-beállítás nem kell.
 
 Tanach-főszöveg és versenként szervezett kommentárok esetén a főszöveg és a

@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx2 as httpx
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The fake provider still exercises Authlib's PKCE, state and signed ID-token validation.
 SERVER = r"""
 import base64, hashlib, json, os, sys, time
+from pathlib import Path
 from urllib.parse import parse_qs
 import httpx2 as httpx
 from authlib.integrations.httpx_client import AsyncOAuth2Client
@@ -68,14 +70,16 @@ class MockOAuth(OAuth):
         client.client_cls = MockClient
         return client
 
+import dotenv
+load_dotenv = dotenv.load_dotenv
+def load_test_dotenv(path):
+    assert path == Path.cwd() / '.env'
+    return load_dotenv(sys.argv[2])
+dotenv.load_dotenv = load_test_dotenv
+
 import web
 web.DATA = web.ROOT / sys.argv[1]
 web.OAuth = MockOAuth
-run = web.ui.run
-def start(**kwargs):
-    kwargs['port'] = int(sys.argv[2])
-    run(**kwargs)
-web.ui.run = start
 web.main()
 """
 
@@ -87,18 +91,24 @@ class AuthenticationIntegrationTests(unittest.TestCase):
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
-            env = {
-                **os.environ,
-                "OIDC_ISSUER": "https://id.example",
-                "OIDC_CLIENT_ID": "test-client",
-                "OIDC_CLIENT_SECRET": "test-secret",
-                "OIDC_REDIRECT_URI": f"http://127.0.0.1:{port}/",
-                "NICEGUI_STORAGE_PATH": str(Path(temp) / "nicegui"),
-                "STORAGE_SECRET": "isolated-test-session-secret-0123456789",
-                "PYTHONDONTWRITEBYTECODE": "1",
-            }
+            dotenv_path = Path(temp) / ".env"
+            dotenv_path.write_text(
+                f"PORT={port}\n"
+                "OIDC_ISSUER=https://id.example\n"
+                "OIDC_CLIENT_ID=test-client\n"
+                "OIDC_CLIENT_SECRET=test-secret\n"
+                f"OIDC_REDIRECT_URI=http://127.0.0.1:{port}/\n"
+                f"NICEGUI_STORAGE_PATH={Path(temp) / 'nicegui'}\n"
+                "STORAGE_SECRET=isolated-test-session-secret-0123456789\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            for name in ("PORT", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET",
+                         "OIDC_REDIRECT_URI", "NICEGUI_STORAGE_PATH", "STORAGE_SECRET"):
+                env.pop(name, None)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
             process = subprocess.Popen(
-                [sys.executable, "-c", SERVER, str(data.relative_to(ROOT)), str(port)],
+                [sys.executable, "-c", SERVER, str(data.relative_to(ROOT)), str(dotenv_path)],
                 cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             base = f"http://127.0.0.1:{port}"
@@ -153,6 +163,7 @@ class AuthenticationIntegrationTests(unittest.TestCase):
                     workspace = (set((data / "workspaces").glob("*")) - before).pop().name
                     second_page = second.get(base + "/")
                     other_page = other.get(base + "/")
+                    self.assertTrue((Path(temp) / "nicegui").is_dir())
                     self.assertEqual(first_page.status_code, 200)
                     self.assertIn("25.3", first_page.text)
                     self.assertIn("25.3", second_page.text)
@@ -167,6 +178,37 @@ class AuthenticationIntegrationTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+
+
+class ServerPortTests(unittest.TestCase):
+    def test_default_and_invalid_ports(self):
+        from web import server_port
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(server_port(), 8080)
+        for value in ("", "abc", "0", "65536", "-1"):
+            with self.subTest(value=value), patch.dict(os.environ, {"PORT": value}):
+                with self.assertRaisesRegex(ValueError, "PORT"):
+                    server_port()
+        with patch.dict(os.environ, {"PORT": "12345"}):
+            self.assertEqual(server_port(), 12345)
+
+    def test_existing_environment_takes_precedence_over_dotenv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            path.write_text("PORT=12345\n", encoding="utf-8")
+            script = (
+                "import dotenv, sys; "
+                "load = dotenv.load_dotenv; "
+                "dotenv.load_dotenv = lambda path: load(sys.argv[1]); "
+                "import web; print(web.server_port())"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script, str(path)],
+                cwd=ROOT, env={**os.environ, "PORT": "23456", "PYTHONDONTWRITEBYTECODE": "1"},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(result.stdout.strip(), "23456")
 
 
 if __name__ == "__main__":

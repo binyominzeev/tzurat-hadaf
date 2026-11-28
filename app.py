@@ -14,16 +14,16 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, unquote, urlparse
 
+if __name__ == "__main__":
+    from web import main
+    main()
+    sys.exit(0)
+
 import requests
 import yaml
 from nicegui import app, run, ui
 
 from pilot import clean, fetch, fetch_data, fetch_verse_commentary, flatten
-
-if __name__ == "__main__":
-    from web import main
-    main()
-    sys.exit(0)
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = globals().get("EDITOR_CONFIG_PATH", ROOT / "config.ui.yaml")

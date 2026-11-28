@@ -10,6 +10,11 @@ import shutil
 from pathlib import Path
 from urllib.parse import urlparse
 
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
+
 import httpx2
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.starlette_client import OAuth
@@ -20,7 +25,6 @@ from nicegui import app, ui
 from nicegui.storage import Storage
 from starlette.middleware.sessions import SessionMiddleware
 
-ROOT = Path(__file__).resolve().parent
 DATA = ROOT / ".data"
 LOG = logging.getLogger(__name__)
 workspaces = {}
@@ -79,7 +83,19 @@ def auth_settings() -> tuple:
     return issuer, client_id, client_secret, redirect_uri
 
 
+def server_port() -> int:
+    value = os.environ.get("PORT", "8080")
+    try:
+        port = int(value)
+    except ValueError as error:
+        raise ValueError("A PORT 1 és 65535 közötti egész szám legyen.") from error
+    if not 1 <= port <= 65535:
+        raise ValueError("A PORT 1 és 65535 közötti egész szám legyen.")
+    return port
+
+
 def main() -> None:
+    port = server_port()
     issuer, client_id, client_secret, redirect_uri = auth_settings()
     secret = storage_secret()
     if "NICEGUI_STORAGE_PATH" not in os.environ:
@@ -209,5 +225,5 @@ def main() -> None:
 
     app.on_shutdown(cleanup_workspaces)
 
-    ui.run(title="Tzurat HaDaf", host="127.0.0.1", port=8080, reload=False, show=False,
+    ui.run(title="Tzurat HaDaf", host="127.0.0.1", port=port, reload=False, show=False,
            storage_secret=secret)
