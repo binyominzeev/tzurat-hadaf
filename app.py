@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, unquote, urlparse
@@ -19,9 +20,13 @@ from nicegui import app, run, ui
 
 from pilot import clean, fetch, fetch_data, fetch_verse_commentary, flatten
 
+if __name__ == "__main__":
+    from web import main
+    main()
+    sys.exit(0)
 
 ROOT = Path(__file__).resolve().parent
-CONFIG_PATH = ROOT / "config.ui.yaml"
+CONFIG_PATH = globals().get("EDITOR_CONFIG_PATH", ROOT / "config.ui.yaml")
 BASE_CONFIG_PATH = ROOT / "config.live.yaml"
 SAMPLE_CONFIG_PATH = ROOT / "config.yaml"
 ROLE_LABELS = {
@@ -234,14 +239,17 @@ previous_page_button = None
 next_page_button = None
 preview_pages = []
 preview_layout = {}
-preview_page_index = 0
+saved_preview_page = (config.get("ui") or {}).get("preview_page", 0)
+preview_page_index = saved_preview_page if isinstance(saved_preview_page, int) and saved_preview_page >= 0 else 0
 preview_status_label = None
 pipeline_lock = asyncio.Lock()
 preview_revision = 0
 preview_debounce_task = None
 preview_worker_tasks = set()
 preview_pdf_version = 0
-preview_tab = "html"
+saved_preview_tab = (config.get("ui") or {}).get("preview_tab")
+preview_tab = saved_preview_tab if saved_preview_tab in ("html", "pdf") else "html"
+restore_preview_page = True
 preview_slots = {}
 preview_sources = {}
 updating_slots = False
@@ -552,6 +560,8 @@ def make_config() -> dict:
         **(config.get("ui") or {}),
         "sample_mode": sample_mode,
         "active_stack": active_stack,
+        "preview_page": preview_page_index,
+        "preview_tab": preview_tab,
     }
     result["stacks"] = {
         name: {"sources": copy.deepcopy(sources), "slots": copy.deepcopy(slot_values)}
@@ -570,11 +580,36 @@ def make_config() -> dict:
     return result
 
 
+def write_config(path: Path) -> None:
+    guard = globals().get("EDITOR_ACCESS_GUARD")
+    if guard:
+        guard()
+    content = yaml.safe_dump(make_config(), allow_unicode=True, sort_keys=False, width=100)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temporary_path = Path(file.name)
+    try:
+        with file:
+            file.write(content)
+        os.replace(temporary_path, path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def persist_config() -> None:
-    CONFIG_PATH.write_text(
-        yaml.safe_dump(make_config(), allow_unicode=True, sort_keys=False, width=100),
-        encoding="utf-8",
-    )
+    write_config(CONFIG_PATH)
+
+
+def output_dir() -> Path:
+    return globals().get("EDITOR_OUTPUT", ROOT / "out")
+
+
+def pdf_path() -> Path:
+    return globals().get("EDITOR_PDF_PATH", output_dir() / "page.pdf")
+
+
+def pipeline_config_path() -> Path:
+    return output_dir().parent / "config.yaml" if "EDITOR_OUTPUT" in globals() else CONFIG_PATH
 
 
 def refresh_slot_options() -> None:
@@ -590,8 +625,8 @@ def refresh_slot_options() -> None:
 
 def load_preview_pages(*, startup: bool = False) -> bool:
     global preview_pages, preview_layout, preview_page_index, preview_slots, preview_sources
-    pages_path = ROOT / "out" / "pages.json"
-    layout_path = ROOT / "out" / "layout.json"
+    pages_path = output_dir() / "pages.json"
+    layout_path = output_dir() / "layout.json"
     try:
         pages = json.loads(pages_path.read_text(encoding="utf-8"))
         layout = json.loads(layout_path.read_text(encoding="utf-8"))
@@ -617,7 +652,8 @@ def load_preview_pages(*, startup: bool = False) -> bool:
     except FileNotFoundError:
         preview_pages = []
         preview_layout = {}
-        preview_page_index = 0
+        if not startup:
+            preview_page_index = 0
     except (json.JSONDecodeError, OSError, TypeError, ValueError) as error:
         print(f"Az oldalankénti előnézet nem olvasható: {error}")
         preview_pages = []
@@ -718,6 +754,16 @@ def set_preview_tab(value: str) -> None:
     if value in ("html", "pdf"):
         preview_tab = value
         render_preview()
+        persist_view_state()
+
+
+def persist_view_state() -> None:
+    if "EDITOR_ACCESS_GUARD" not in globals():
+        return
+    try:
+        persist_config()
+    except (OSError, ValueError, TypeError) as error:
+        ui.notify(f"A nézet nem menthető: {error}", type="negative", timeout=7000)
 
 
 def preview_font_toolbar(key: str, section: str) -> str:
@@ -759,9 +805,10 @@ def render_preview() -> None:
     if preview_tab == "pdf":
         preview_area.clear()
         with preview_area:
-            if (ROOT / "out" / "page.pdf").is_file():
+            if pdf_path().is_file():
                 ui.html(
-                    f'<iframe title="Renderelt PDF" src="/preview.pdf?v={preview_pdf_version}" '
+                    f'<iframe title="Renderelt PDF" src="{globals().get("EDITOR_PDF_URL", "/preview.pdf")}'
+                    f'{"&" if "EDITOR_PDF_URL" in globals() else "?"}v={preview_pdf_version}" '
                     'style="width:100%;height:80vh;border:1px solid #d6cec4"></iframe>'
                 ).classes("w-full")
             else:
@@ -865,13 +912,15 @@ def change_preview_page(direction: int) -> None:
             0, min(preview_page_index + direction, len(preview_pages) - 1)
         )
         render_preview()
+        persist_view_state()
 
 
 def generate_preview_layout() -> subprocess.CompletedProcess:
     output = []
     for script in ("pilot.py", "layout.py"):
         result = subprocess.run(
-            [sys.executable, script, CONFIG_PATH.name] + (["--preview-only"] if script == "layout.py" else []),
+            [sys.executable, script, str(pipeline_config_path()), "--out", str(output_dir())]
+            + (["--preview-only"] if script == "layout.py" else []),
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -889,12 +938,15 @@ def generate_preview_layout() -> subprocess.CompletedProcess:
 
 
 async def reflow_preview(revision: int) -> None:
-    global preview_page_index
+    global preview_page_index, restore_preview_page
     async with pipeline_lock:
         if revision != preview_revision:
             return
         try:
-            persist_config()
+            if "EDITOR_OUTPUT" in globals():
+                write_config(pipeline_config_path())
+            else:
+                persist_config()
             result = await run.io_bound(generate_preview_layout)
         except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
             if revision == preview_revision:
@@ -916,7 +968,9 @@ async def reflow_preview(revision: int) -> None:
             with preview_area:
                 ui.notify("Az új előnézeti adatok nem olvashatók.", type="negative", timeout=7000)
             return
-        preview_page_index = 0
+        if not restore_preview_page:
+            preview_page_index = 0
+        restore_preview_page = False
         if preview_tab == "html":
             render_preview()
         preview_status_label.text = (
@@ -936,15 +990,22 @@ async def debounce_preview_reflow(revision: int) -> None:
     task.add_done_callback(preview_worker_tasks.discard)
 
 
-def schedule_preview_reflow() -> None:
-    global preview_revision, preview_debounce_task
+def schedule_preview_reflow(*, save: bool = True) -> None:
+    global preview_revision, preview_debounce_task, preview_page_index, restore_preview_page
+    if save and "EDITOR_ACCESS_GUARD" in globals():
+        preview_page_index = 0
+        restore_preview_page = False
+        try:
+            persist_config()
+        except (OSError, ValueError, TypeError) as error:
+            ui.notify(f"A konfiguráció nem menthető: {error}", type="negative", timeout=7000)
     preview_revision += 1
     if preview_debounce_task and not preview_debounce_task.done():
         preview_debounce_task.cancel()
     preview_status_label.text = "A HTML azonnal frissült; az oldalbeosztás újraszámítása folyamatban. A PDF korábbi lehet."
     previous_page_button.set_enabled(False)
     next_page_button.set_enabled(False)
-    if download_button is not None:
+    if save and download_button is not None:
         download_button.set_visibility(False)
     preview_debounce_task = asyncio.create_task(debounce_preview_reflow(preview_revision))
 
@@ -1566,7 +1627,8 @@ async def run_build_process() -> int:
     process = await asyncio.create_subprocess_exec(
         "bash",
         "build.sh",
-        CONFIG_PATH.name,
+        str(pipeline_config_path()),
+        str(output_dir()),
         cwd=ROOT,
         env={**os.environ, "PYTHONUNBUFFERED": "1"},
         stdout=asyncio.subprocess.PIPE,
@@ -1626,6 +1688,8 @@ async def save_and_build() -> None:
         async with pipeline_lock:
             try:
                 persist_config()
+                if "EDITOR_OUTPUT" in globals():
+                    write_config(pipeline_config_path())
             except (OSError, ValueError, TypeError) as error:
                 ui.notify(f"A konfiguráció nem menthető: {error}", type="negative", timeout=7000)
                 return
@@ -1636,6 +1700,12 @@ async def save_and_build() -> None:
                 status_label.update()
                 ui.notify("A PDF nem készült el; a részletek a naplóban olvashatók.", type="negative")
             else:
+                if pdf_path() != output_dir() / "page.pdf":
+                    guard = globals().get("EDITOR_ACCESS_GUARD")
+                    if guard:
+                        guard()
+                    pdf_path().parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(output_dir() / "page.pdf", pdf_path())
                 preview_pdf_version += 1
                 if build_revision == preview_revision:
                     loaded = load_preview_pages()
@@ -1664,7 +1734,8 @@ async def save_and_build() -> None:
         build_button.enable()
 
 
-app.add_static_file(local_file=ROOT / "out" / "page.pdf", url_path="/preview.pdf", strict=False, max_cache_age=0)
+if "EDITOR_OUTPUT" not in globals():
+    app.add_static_file(local_file=ROOT / "out" / "page.pdf", url_path="/preview.pdf", strict=False, max_cache_age=0)
 ui.colors(primary="#6d4c41", secondary="#8d6e63", accent="#c49a6c")
 ui.add_head_html(
     """
@@ -1724,7 +1795,15 @@ with ui.column().classes("w-full max-w-[1500px] mx-auto p-4 md:p-8 gap-5"):
         with ui.column().classes("gap-0"):
             ui.label("צורת הדף · Tzurat HaDaf").classes("text-3xl font-bold text-stone-800")
             ui.label("Sefaria-alapú PDF · élő elrendezés-előnézet").classes("text-stone-600")
-        ui.label("HE").classes("rounded-full bg-stone-200 px-3 py-1 text-sm font-bold")
+        with ui.row().classes("items-center"):
+            if globals().get("EDITOR_USER_NAME"):
+                ui.label(globals()["EDITOR_USER_NAME"])
+                ui.button("Kilépés", on_click=globals()["EDITOR_LOGOUT"]).props("outline")
+            elif "EDITOR_AUTH_ENABLED" in globals():
+                ui.button("Belépés Pocket ID-val", on_click=lambda: ui.navigate.to("/auth/login")).props(
+                    "outline"
+                ).set_enabled(globals()["EDITOR_AUTH_ENABLED"])
+            ui.label("HE").classes("rounded-full bg-stone-200 px-3 py-1 text-sm font-bold")
 
     with ui.row().classes("w-full items-start"):
         with ui.column().classes("w-full lg:w-[430px] gap-4"):
@@ -1842,9 +1921,10 @@ with ui.column().classes("w-full max-w-[1500px] mx-auto p-4 md:p-8 gap-5"):
                     download_button = ui.button(
                         "PDF letöltése",
                         icon="download",
-                        on_click=lambda: ui.download.file(str(ROOT / "out" / "page.pdf")),
+                        on_click=lambda: ui.download.from_url(globals()["EDITOR_PDF_URL"], "page.pdf")
+                        if "EDITOR_PDF_URL" in globals() else ui.download.file(str(pdf_path())),
                     )
-                    download_button.set_visibility((ROOT / "out" / "page.pdf").exists())
+                    download_button.set_visibility(pdf_path().exists())
 
         with ui.column().classes("w-full flex-1 gap-3"):
             with ui.card().classes("w-full preview-panel"):
@@ -1866,7 +1946,7 @@ with ui.column().classes("w-full max-w-[1500px] mx-auto p-4 md:p-8 gap-5"):
                             panel.classList.remove('preview-maximized');
                             panel.querySelector('.preview-expand').focus();
                         }""")
-                with ui.tabs(value="html", on_change=lambda event: set_preview_tab(event.value)).classes("w-full"):
+                with ui.tabs(value=preview_tab, on_change=lambda event: set_preview_tab(event.value)).classes("w-full"):
                     ui.tab("html", label="HTML · Preview")
                     ui.tab("pdf", label="PDF · Rendered")
                 with ui.row().classes("w-full items-center justify-center"):
@@ -1909,8 +1989,6 @@ def save_config_action() -> None:
 load_preview_pages(startup=True)
 render_stack_tabs()
 refresh_sources()
-app.on_startup(lambda: asyncio.create_task(_init_titles()))
-app.on_startup(lambda: schedule_preview_reflow() if not preview_pages else None)
-
-if __name__ == "__main__":
-    ui.run(title="Tzurat HaDaf", host="127.0.0.1", port=8080, reload=False, show=False)
+if "EDITOR_OUTPUT" not in globals():
+    app.on_startup(lambda: asyncio.create_task(_init_titles()))
+    app.on_startup(lambda: schedule_preview_reflow() if not preview_pages else None)

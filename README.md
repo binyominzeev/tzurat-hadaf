@@ -17,7 +17,7 @@ A jelenlegi **pilot**: *Siddur Ashkenaz – Birkot Kriát Smá, első brácha (Y
 ## Gyors kezdés
 
 ```bash
-pip install -r requirements.txt              # Python 3.9+
+pip install -r requirements.txt              # Python 3.10+
 # Typst >= 0.12 CLI: https://github.com/typst/typst  (vagy: pip install typst – ez a fallback)
 
 ./build.sh config.yaml        # mintaadatokból (samples/), hálózat nélkül
@@ -51,12 +51,50 @@ kommentároldalakat használó `tablet_mode` csak a parancssori konfigurációba
 marad elérhető; a webes felület a régi beállítást is hasábos módra váltja.
 Az előnézetnél a „Teljes ablak” gomb nagyítja ki a nézetet, a
 „Visszaállítás” gomb pedig visszavisz a szerkesztőhöz.
-A frissített tördelési beállításokat az automatikus újraszámolás a
-`config.ui.yaml` fájlba menti. A „Konfiguráció mentése” külön is használható.
+A beállítások automatikusan mentődnek. Bejelentkezve a fiókhoz, vendégként
+az adott böngészőhöz tartoznak; a „Konfiguráció mentése” külön is használható.
 A „Mentés és PDF készítése” ezt a konfigurációt
 használja, és az elkészült PDF letölthető a felületről. A „PDF · Rendered”
 fül a legutóbb renderelt PDF-et mutatja, amely a beállítások változtatása után
 elavulhat; a HTML újratördelése nem írja felül.
+
+### Pocket ID és eszközök közötti szinkronizálás
+
+Belépés nélkül is használható az alkalmazás. Pocket ID-vel belépve a források,
+forráskészletek, beállítások, előnézeti nézet és legutóbbi PDF a szerveren,
+a fiókhoz mentődnek, és másik eszközön ugyanazzal a fiókkal bejelentkezve
+visszatöltődnek. Az egyidejű módosításoknál az utolsó mentés érvényes;
+másik eszköz módosításai oldalfrissítéskor töltődnek be. Sem a korábbi
+`config.ui.yaml`, sem a vendégadatok nem kerülnek automatikusan a fiókba.
+
+A Pocket ID adminfelületén hozz létre egy OIDC klienst, a visszatérési URL-t
+pedig pontosan az alkalmazás kezdőoldalára állítsd (a záró `/` is szükséges).
+Indítás előtt állítsd be:
+
+```bash
+export OIDC_ISSUER=https://auth.binjomin.hu
+export OIDC_CLIENT_ID='a-kliens-azonositoja'
+export OIDC_CLIENT_SECRET='a-kliens-titka'
+export OIDC_REDIRECT_URI=https://pelda.hu/
+python app.py
+```
+
+Helyi teszteléshez a regisztrált visszatérési URL lehet
+`http://127.0.0.1:8080/`. A titkot ne tedd forráskódba vagy verziókezelésbe.
+Hiányzó kliensbeállításoknál a vendégmód működik, de a belépés nem érhető el.
+A NiceGUI szerveroldali OIDC Authorization Code + PKCE folyamatot használ,
+és ellenőrzi az aláírt ID-token kibocsátóját, célközönségét és nonce-át.
+Az OIDC-tokenek nem kerülnek a böngészőbe; a bejelentkezési munkamenet
+legfeljebb 30 napos, utána újra be kell lépni.
+
+A szerver a `.data/` könyvtárban tárolja a fiókadatokat, a munkameneteket és
+az aláíró kulcsot. A könyvtár legyen tartós és kizárólag a szerver felhasználója
+számára hozzáférhető. A munkamenetek helye `NICEGUI_STORAGE_PATH` változóval
+felülírható; ilyenkor az ottani adatok védelméről is gondoskodni kell.
+Opcionálisan `STORAGE_SECRET` környezeti változóval is megadható egy legalább
+32 karakteres, tartós aláíró kulcs. Éles használathoz HTTPS-es reverse proxy
+szükséges, amely a WebSocket-kapcsolatokat is továbbítja a `127.0.0.1:8080`
+címre. A frontend és a backend azonos originen fut, külön CORS-beállítás nem kell.
 
 Tanach-főszöveg és versenként szervezett kommentárok esetén a főszöveg és a
 kommentárok az eredeti versszámokat mutatják. A kommentárokban a Sefaria által

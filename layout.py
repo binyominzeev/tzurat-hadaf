@@ -3,6 +3,7 @@
 page.json (pilot.py) -> out/layout.json -> [Typst mérés] -> out/pages.json -> [Typst render] -> out/page.pdf
 Használat:  python layout.py config.yaml
 """
+import argparse
 import json, shutil, subprocess, sys, time
 from pathlib import Path
 import yaml
@@ -169,48 +170,58 @@ def check_main_font(font):
     if font not in result.stdout.splitlines():
         raise ValueError(f"A főszöveg betűcsaládja nincs telepítve vagy a Typst nem látja: {font}")
 
-def typst_query(inp, selector):
+def typst_query(inp, selector, output="/out"):
     if shutil.which("typst"):
-        r = subprocess.run(["typst", "query", inp, selector, "--field", "value", "--one"] + font_args(),
+        r = subprocess.run(["typst", "query", inp, selector, "--field", "value", "--one",
+                            "--input", f"output={output}"] + font_args(),
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit(r.stderr)
         return json.loads(r.stdout)
     import typst
-    res = typst.query(inp, selector, field="value", one=True, format="json",
+    res = typst.query(inp, selector, field="value", one=True, format="json", sys_inputs={"output": output},
                       font_paths=["fonts"] if Path("fonts").is_dir() else [])
     return json.loads(res)
 
-def typst_compile(inp, outp):
+def typst_compile(inp, outp, output="/out"):
     if shutil.which("typst"):
-        r = subprocess.run(["typst", "compile", inp, outp] + font_args(), capture_output=True, text=True)
+        r = subprocess.run(["typst", "compile", inp, outp, "--input", f"output={output}"] + font_args(),
+                           capture_output=True, text=True)
         if r.returncode:
             sys.exit(r.stderr)
         return
     import typst
-    typst.compile(inp, output=outp, font_paths=["fonts"] if Path("fonts").is_dir() else [])
+    typst.compile(inp, output=outp, sys_inputs={"output": output},
+                  font_paths=["fonts"] if Path("fonts").is_dir() else [])
 
 
 def main():
-    args = [arg for arg in sys.argv[1:] if arg != "--preview-only"]
-    cfgfile = args[0] if args else "config.yaml"
-    cfg = yaml.safe_load(Path(cfgfile).read_text(encoding="utf-8"))
-    out = Path("out")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("config", nargs="?", default="config.yaml")
+    parser.add_argument("--out", default="out")
+    parser.add_argument("--preview-only", action="store_true")
+    args = parser.parse_args()
+    cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+    out = Path(args.out)
+    try:
+        output = "/" + out.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError as error:
+        raise ValueError("A kimeneti könyvtárnak a projektkönyvtáron belül kell lennie.") from error
     page = json.loads((out / "page.json").read_text(encoding="utf-8"))
     check_main_font((cfg.get("layout") or {}).get("main_font"))
     build_layout(page, cfg, out)
 
     t0 = time.time()
     print("==> Mérés és oldalbeosztás (ez eltarthat egy ideig)…")
-    pages = typst_query("measure.typ", "<pages>")
+    pages = typst_query("measure.typ", "<pages>", output)
     (out / "pages.json").write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"    {len(pages)} oldal, {time.time() - t0:.0f} mp")
     for i, p in enumerate(pages, 1):
         print(f"    {i}. oldal: mód={p['mode']:<5} főszöveg {p['a']}–{p['b']}  "
               f"hasáb-magasság {p['T']:.0f}pt  alsó sáv {p['hb']:.0f}pt  maradék rés {p['slack']:.1f}pt")
-    if "--preview-only" not in sys.argv[1:]:
+    if not args.preview_only:
         print("==> PDF renderelése")
-        typst_compile("render.typ", "out/page.pdf")
+        typst_compile("render.typ", str(out / "page.pdf"), output)
 
 
 if __name__ == "__main__":

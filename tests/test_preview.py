@@ -9,6 +9,24 @@ import app
 
 
 class PreviewConfigurationTests(unittest.TestCase):
+    def test_preview_position_is_saved_with_configuration(self):
+        with patch.object(app, "preview_tab", "pdf"), patch.object(app, "preview_page_index", 3):
+            result = app.make_config()
+        self.assertEqual(result["ui"]["preview_tab"], "pdf")
+        self.assertEqual(result["ui"]["preview_page"], 3)
+
+    def test_expired_editor_session_cannot_save_account_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            path.write_text("original", encoding="utf-8")
+            with (
+                patch.object(app, "CONFIG_PATH", path),
+                patch.object(app, "EDITOR_ACCESS_GUARD", side_effect=PermissionError, create=True),
+            ):
+                with self.assertRaises(PermissionError):
+                    app.persist_config()
+            self.assertEqual(path.read_text(encoding="utf-8"), "original")
+
     def test_additional_sources_are_saved_separately_and_preserved_in_stack(self):
         source = {
             "main": {"url": "https://www.sefaria.org/Genesis.1.1"},
@@ -277,6 +295,23 @@ class LivePreviewTests(unittest.TestCase):
 
 
 class PreviewErrorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reflow_writes_only_the_isolated_pipeline_snapshot(self):
+        result = subprocess.CompletedProcess([], 1, "failed", "")
+        with (
+            patch.object(app, "EDITOR_OUTPUT", Path("/tmp/editor/out"), create=True),
+            patch.object(app, "preview_revision", 1),
+            patch.object(app, "preview_area", MagicMock()),
+            patch.object(app, "preview_status_label", MagicMock()),
+            patch.object(app, "build_log", MagicMock()),
+            patch.object(app, "persist_config") as save,
+            patch.object(app, "write_config") as snapshot,
+            patch.object(app.run, "io_bound", new=AsyncMock(return_value=result)),
+            patch.object(app.ui, "notify"),
+        ):
+            await app.reflow_preview(1)
+        save.assert_not_called()
+        snapshot.assert_called_once_with(Path("/tmp/editor/config.yaml"))
+
     async def test_background_failure_notifies_in_preview_context(self):
         preview_area = MagicMock()
         label = MagicMock()

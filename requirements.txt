@@ -2,3 +2,5 @@ rapidfuzz
 pyyaml
 requests
 nicegui>=2.0,<3.0
+Authlib>=1.9,<2
+httpx2>=2,<3

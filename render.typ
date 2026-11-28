@@ -1,6 +1,6 @@
 // render.typ – 2. menet: a mért oldalbeosztás (out/pages.json) renderelése.
 #import "lib.typ": *
-#let pages = json("out/pages.json")
+#let pages = json(sys.inputs.at("output", default: "/out") + "/pages.json")
 
 #set text(lang: "he", font: cfg.fonts)
 #set block(spacing: 0pt)

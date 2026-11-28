@@ -1,6 +1,6 @@
 // lib.typ – közös függvények a mérő (measure.typ) és a renderelő (render.typ) számára.
 // Minden stílus ITT van, hogy a mérés és a végső renderelés pontosan ugyanazt rakja ki.
-#let cfg = json("out/layout.json")
+#let cfg = json(sys.inputs.at("output", default: "/out") + "/layout.json")
 #let G = cfg.geometry
 #let S = cfg.streams
 #let MAIN = cfg.main
