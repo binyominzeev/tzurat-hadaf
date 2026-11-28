@@ -27,6 +27,63 @@ python app.py                 # webes kezelőfelület: http://127.0.0.1:8080
 
 Kimenet: `out/page.pdf`, valamint `out/matches.csv` (az illesztések ellenőrző listája).
 
+### PM2 szerver kezelése
+
+Éles telepítéshez vagy hosszú ideig futó szesszióhoz a PM2 process manager ajánlott.
+
+**PM2 indítása:**
+
+```bash
+# PM2 globális telepítése (ha még nincs)
+npm install -g pm2
+
+# Az alkalmazás indítása PM2-vel
+pm2 start app.py --name tzurat-hadaf --interpreter python
+
+# PM2 indítása rendszerinduláskor (opcionális)
+pm2 startup
+pm2 save
+```
+
+**PM2 szerver mentése:**
+
+```bash
+# Az aktuális PM2 folyamatok mentése
+pm2 save
+
+# A mentett konfigurációk helyreállítása (például rendszerindulás után)
+pm2 resurrect
+
+# A mentett konfigurációk listázása
+pm2 list
+```
+
+**PM2 szerver leállítása és törlése:**
+
+```bash
+# Az alkalmazás leállítása
+pm2 stop tzurat-hadaf
+
+# Az alkalmazás eltávolítása PM2-ből
+pm2 delete tzurat-hadaf
+
+# Az összes folyamat leállítása és törlése
+pm2 kill
+```
+
+**PM2 naplók és monitoring:**
+
+```bash
+# Az alkalmazás naplóinak megjelenítése
+pm2 logs tzurat-hadaf
+
+# Valós idejű monitoring
+pm2 monit
+
+# Naplók törlése
+pm2 flush
+```
+
 ### Webes kezelőfelület
 
 A NiceGUI felület a főszöveg és a kommentárok Sefaria URL-jének felvételét,
