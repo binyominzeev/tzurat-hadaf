@@ -140,7 +140,11 @@ def build_layout(page, cfg, out):
         "side_size": L["side_size_pt"], "side_leading": L["side_leading_em"],
         "bottom_cols": L["bottom_cols"], "max_stretch": L["max_stretch"],
     }
-    data = {"geometry": geometry, "fonts": L["fonts"], "main_font": L["main_font"],
+    source_fonts = {key: source["font"] for key, source in
+                    [(role, cfg[role]) for role in ("main", "abudraham", "rashi", "vitry")
+                     if role in cfg] + list(additional.items()) if source.get("font")}
+    data = {"geometry": geometry, "fonts": L["fonts"],
+            "main_font": source_fonts.get("main", L["main_font"]), "source_fonts": source_fonts,
             "bottom_streams": bottom_streams,
             "labels": labels, "main": main, "streams": streams,
             "source_config": {key: {k: v for k, v in source.items() if k != "file"}
@@ -168,7 +172,7 @@ def check_main_font(font):
         return
     result = subprocess.run(["typst", "fonts"] + font_args(), capture_output=True, text=True, check=True)
     if font not in result.stdout.splitlines():
-        raise ValueError(f"A főszöveg betűcsaládja nincs telepítve vagy a Typst nem látja: {font}")
+        raise ValueError(f"A kiválasztott betűcsalád nincs telepítve vagy a Typst nem látja: {font}")
 
 def typst_query(inp, selector, output="/out"):
     if shutil.which("typst"):
@@ -208,7 +212,12 @@ def main():
     except ValueError as error:
         raise ValueError("A kimeneti könyvtárnak a projektkönyvtáron belül kell lennie.") from error
     page = json.loads((out / "page.json").read_text(encoding="utf-8"))
-    check_main_font((cfg.get("layout") or {}).get("main_font"))
+    selected_fonts = {(cfg.get("layout") or {}).get("main_font")}
+    selected_fonts.update(source.get("font") for source in
+                          [cfg.get(role, {}) for role in ("main", "abudraham", "rashi", "vitry")]
+                          + list((cfg.get("additional_commentaries") or {}).values()))
+    for font in sorted(selected_fonts - {None, ""}):
+        check_main_font(font)
     build_layout(page, cfg, out)
 
     t0 = time.time()

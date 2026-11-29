@@ -260,6 +260,25 @@ def source_label(key: str) -> str:
     return source.get("label") or source.get("title") or ROLE_LABELS.get(key, "További kommentár")
 
 
+def source_font(key: str) -> Optional[str]:
+    return sources.get(key, {}).get("font") or (settings["main_font"] if key == "main" else None)
+
+
+def preview_font_style(key: str) -> str:
+    font = source_font(key)
+    return f'font-family:{html.escape(json.dumps(font, ensure_ascii=False), quote=True)};' if font else ""
+
+
+def same_preview_source(key: str) -> bool:
+    def without_font(source):
+        return {k: v for k, v in source.items() if k != "font"} if source is not None else None
+    return without_font(sources.get(key)) == without_font(preview_sources.get(key))
+
+
+def same_preview_sources() -> bool:
+    return sources.keys() == preview_sources.keys() and all(same_preview_source(key) for key in sources)
+
+
 def extra_source_key(existing: dict) -> str:
     index = 1
     while f"extra_{index}" in existing:
@@ -695,28 +714,36 @@ def page_preview_content(index: int) -> dict:
 
     top_ranges = page.get("top", [])
     bottom_ranges = page.get("rs", [])
-    content = {"main": main if sources.get("main") == preview_sources.get("main")
+    content = {"main": main if same_preview_source("main")
                else html.escape(previews.get("main", ""))}
     for slot in SLOT_LABELS:
         role = slot_values.get(slot, "")
         old_slot = next((name for name, value in preview_slots.items()
                          if role and value == role), None)
-        if old_slot and sources.get(role) == preview_sources.get(role):
+        if old_slot and same_preview_source(role):
             stream_key = {"right": "R", "left": "L", "bottom": "B"}[old_slot]
             text = stream_text(top_ranges if old_slot != "bottom" else bottom_ranges, stream_key)
         else:
             text = previews.get(role, "") if role else ""
         content[slot] = text
+        content[f"{slot}_source"] = role
         content[f"{slot}_label"] = source_label(role) if role else "—"
     if (page.get("mode") == "flow" and len(top_ranges) == 2
-            and slot_values == preview_slots and sources == preview_sources):
+            and slot_values == preview_slots and same_preview_sources()):
         for slot, segment in zip(("right", "left"), top_ranges):
             atoms = streams.get(segment["k"], {}).get("atoms", [])
             content[slot] = " ".join(atom["t"] for atom in atoms[segment["f"]:segment["t"]])
-    extra_keys = [key for key in streams if key.startswith("B") and key != "B"]
-    if sources == preview_sources:
-        extra_text = " ".join(stream_text(bottom_ranges, key) for key in extra_keys)
-        content["bottom"] = " ".join(filter(None, (content["bottom"], extra_text)))
+            if atoms:
+                content[f"{slot}_source"] = atoms[0]["s"]
+    if slot_values == preview_slots and same_preview_sources():
+        parts = []
+        for segment in bottom_ranges:
+            atoms = streams.get(segment["k"], {}).get("atoms", [])[segment["f"]:segment["t"]]
+            for atom in atoms:
+                if not parts or parts[-1][0] != atom["s"]:
+                    parts.append((atom["s"], []))
+                parts[-1][1].append(atom["t"])
+        content["bottom_parts"] = [(role, " ".join(words)) for role, words in parts]
     return content
 
 
@@ -834,21 +861,28 @@ def render_preview() -> None:
         text = page_content[slot]
         columns.append(
             f'<section class="preview-column preview-drop" data-slot="{slot}" '
-            f'style="font-size:{side_size:g}cqw;line-height:{side_line_height:g}">'
+            f'style="font-size:{side_size:g}cqw;line-height:{side_line_height:g};'
+            f'{preview_font_style(page_content.get(f"{slot}_source", slot_values.get(slot, "")))}">'
             f'{preview_font_toolbar("side_size_pt", slot)}'
             f'{preview_slot_heading(slot, label)}'
             f'<p>{html.escape(" ".join(text.split())) or "—"}</p></section>'
         )
-    main_font = html.escape(f'"{settings["main_font"]}"', quote=True) if settings["main_font"] else "inherit"
     main_column = (
         f'<section class="preview-main" style="font-size:{main_size:g}cqw;'
-        f'font-family:{main_font};'
+        f'{preview_font_style("main")}'
         f'line-height:{1 + float(settings["main_leading_em"]):g}">'
         f'{preview_font_toolbar("main_size_pt", "main")}'
         f"<p>{main}</p></section>"
     )
     bottom_label = page_content["bottom_label"]
     bottom_text = page_content["bottom"]
+    bottom_parts = page_content.get("bottom_parts")
+    if bottom_parts is None:
+        bottom_parts = [(slot_values.get("bottom", ""), bottom_text)]
+    bottom_html = " ".join(
+        f'<span style="{preview_font_style(role)}">{html.escape(" ".join(text.split()))}</span>'
+        for role, text in bottom_parts if text
+    ) or "—"
     ratio = [max(float(settings[f"ratio_{name}"]), 0.1) for name in ("right", "main", "left")]
     padding_x = float(settings["margin_x"]) / page_w * 100
     padding_top = float(settings["margin_top"]) / page_w * 100
@@ -874,7 +908,7 @@ def render_preview() -> None:
         style="height:{bottom_percent:g}%;margin-top:{gap:g}cqw;font-size:{side_size:g}cqw;line-height:{side_line_height:g}">
         {preview_font_toolbar("side_size_pt", "bottom")}
         {preview_slot_heading("bottom", bottom_label)}
-        <p style="column-count:{int(settings['bottom_cols'])};column-gap:{gutter:g}cqw">{html.escape(" ".join(bottom_text.split())) or "—"}</p>
+        <p style="column-count:{int(settings['bottom_cols'])};column-gap:{gutter:g}cqw">{bottom_html}</p>
       </div>
     </div>"""
     preview_area.clear()
@@ -1039,6 +1073,14 @@ def refresh_sources() -> None:
                                 "flat dense color=negative"
                             )
                             source_assignment_controls[key] = (assignment_label, place_button)
+                ui.select(
+                    list(dict.fromkeys(MAIN_FONTS + LAYOUT_DEFAULTS["fonts"] + settings["fonts"]
+                                       + ([source["font"]] if source.get("font") else []))),
+                    label="Egyedi betűtípus",
+                    value=source.get("font"),
+                ).classes("w-full").props("clearable").on_value_change(
+                    lambda event, k=key: set_source_font(k, event.value)
+                )
     refresh_slot_options()
     refresh_source_assignments()
     render_preview()
@@ -1608,6 +1650,15 @@ def set_main_font(value) -> None:
     schedule_preview_reflow()
 
 
+def set_source_font(key: str, value: Optional[str]) -> None:
+    if value:
+        sources[key]["font"] = value
+    else:
+        sources[key].pop("font", None)
+    render_preview()
+    schedule_preview_reflow()
+
+
 def set_slot(slot: str, value) -> None:
     if updating_slots:
         return
@@ -1774,6 +1825,10 @@ ui.add_head_html(
       }
       @media (hover:none) { .preview-font-toolbar { opacity:1; pointer-events:auto; } }
       .break-all { overflow-wrap:anywhere; }
+      @media (min-width:1024px) {
+        .preview-column-wrapper { position:sticky; top:1rem; }
+        .preview-panel:not(.preview-maximized) { max-height:calc(100dvh - 2rem); overflow:auto; }
+      }
       .preview-panel .preview-restore { display: none; }
       .preview-panel.preview-maximized {
         position: fixed; inset: 0; z-index: 2000; width: 100vw; height: 100dvh;
@@ -1926,7 +1981,7 @@ with ui.column().classes("w-full max-w-[1500px] mx-auto p-4 md:p-8 gap-5"):
                     )
                     download_button.set_visibility(pdf_path().exists())
 
-        with ui.column().classes("w-full flex-1 gap-3"):
+        with ui.column().classes("w-full flex-1 gap-3 preview-column-wrapper"):
             with ui.card().classes("w-full preview-panel"):
                 with ui.row().classes("w-full items-center justify-between"):
                     ui.label("Élő előnézet").classes("text-xl font-bold")

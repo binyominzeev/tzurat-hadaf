@@ -112,6 +112,43 @@ class VerseCommentaryTests(unittest.TestCase):
 
 
 class PaginationTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("typst") and shutil.which("pdffonts"),
+                         "Typst és pdffonts szükséges")
+    def test_individual_fonts_are_used_in_measured_and_rendered_sources(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for name in ("lib.typ", "measure.typ", "render.typ"):
+                shutil.copy(root / name, work / name)
+            out = work / "out"
+            out.mkdir()
+            page = {"main": [{"text": "main", "glue": False}], "notes": [],
+                    "unit_notes": [], "variants": [], "commentary": {
+                        "rashi": [{"anchor_w": 0, "number": "", "words": [("side", False)]}],
+                        "vitry": [{"anchor_w": 0, "number": "", "words": [("bottom", False)]}],
+                        "extra_1": [{"anchor_w": 0, "number": "", "words": [("extra", False)]}],
+                    }}
+            cfg = {"main": {"font": "Frank Ruhl Libre"},
+                   "rashi": {"label": "Side", "font": "David Libre"},
+                   "vitry": {"label": "Bottom", "font": "SBL Hebrew"},
+                   "additional_commentaries": {"extra_1": {"label": "Extra", "font": "David Libre"}},
+                   "layout": {"main_font": "SBL Hebrew", "slots": {
+                       "right": "", "left": "rashi", "bottom": "vitry"}}}
+            data = build_layout(page, cfg, out)
+            self.assertEqual(data["main_font"], "Frank Ruhl Libre")
+            self.assertEqual(data["source_fonts"]["extra_1"], "David Libre")
+            font_path = str(root / "fonts")
+            result = subprocess.run(
+                ["typst", "query", "measure.typ", "<pages>", "--field", "value", "--one",
+                 "--font-path", font_path], cwd=work, capture_output=True, text=True, check=True)
+            (out / "pages.json").write_text(result.stdout, encoding="utf-8")
+            subprocess.run(["typst", "compile", "render.typ", "out/page.pdf", "--font-path", font_path],
+                           cwd=work, capture_output=True, text=True, check=True)
+            fonts = subprocess.run(["pdffonts", "out/page.pdf"], cwd=work,
+                                   capture_output=True, text=True, check=True).stdout
+            for name in ("FrankRuhlLibre", "DavidLibre", "SBLHebrew"):
+                self.assertIn(name, fonts.replace("-", ""))
+
     @unittest.skipUnless(shutil.which("typst") and shutil.which("pdftotext"),
                          "Typst és pdftotext szükséges")
     def test_long_additional_commentary_continues_without_ellipsis(self):

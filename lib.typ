@@ -30,6 +30,10 @@
   set block(spacing: 0pt)
   body
 }
+#let source-font(role) = {
+  let font = cfg.source_fonts.at(role, default: none)
+  if font == none { cfg.fonts } else { (font,) }
+}
 
 // főszöveg-részlet; extra = pluszsortávolság (a magasság kitöltéséhez)
 #let render-main(words, extra, cont) = main-style(G.main_leading * 1em + extra, {
@@ -49,17 +53,17 @@
   let prev = none
   for at in atoms {
     if cur == none or (labels and at.s != prev) {
-      if cur != none { items.push(cur.join([ ])) }
+      if cur != none { items.push(text(font: source-font(prev), cur.join([ ]))) }
       if labels and at.s != prev {
         items.push(block(sticky: true, below: 0.35em, text(weight: "bold", fill: rgb("#555"), size: 0.95em)[#cfg.labels.at(at.s)]))
-        prev = at.s
       }
+      prev = at.s
       cur = ()
     }
     if at.m != "" { cur.push(text(fill: mark-color, weight: "bold")[#at.m]) }
     cur.push(if at.b { strong(at.t) } else { at.t })
   }
-  if cur != none { items.push(cur.join([ ])) }
+  if cur != none { items.push(text(font: source-font(prev), cur.join([ ]))) }
   items.join(parbreak())
   if cont { linebreak(justify: true) }
 }

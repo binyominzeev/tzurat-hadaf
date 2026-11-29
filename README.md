@@ -107,7 +107,8 @@ de továbbra is egymás mellett jeleníti meg a hasábokat. A korábbi, külön
 kommentároldalakat használó `tablet_mode` csak a parancssori konfigurációban
 marad elérhető; a webes felület a régi beállítást is hasábos módra váltja.
 Az előnézetnél a „Teljes ablak” gomb nagyítja ki a nézetet, a
-„Visszaállítás” gomb pedig visszavisz a szerkesztőhöz.
+„Visszaállítás” gomb pedig visszavisz a szerkesztőhöz. Széles képernyőn az
+előnézet görgetéskor látható marad; ha nem fér ki, a panelen belül görgethető.
 A beállítások automatikusan mentődnek. Bejelentkezve a fiókhoz, vendégként
 az adott böngészőhöz tartoznak; a „Konfiguráció mentése” külön is használható.
 A „Mentés és PDF készítése” ezt a konfigurációt
@@ -190,8 +191,12 @@ kommentárhoz nincs szöveg a kiválasztott versekben, ezt külön jelzi.
 
 Betűtípusok: a főszöveghez külön választható a Taamey Ashkenaz, Taamey Frank
 CLM, Frank Ruehl CLM vagy SBL Hebrew. A választás nem változtatja meg a
-kommentárok betűtípusát. Üres választásnál a korábbi közös betűcsaládlista
-érvényes. A kiválasztott fontnak telepítve kell lennie, vagy a projekt `fonts/`
+kommentárok betűtípusát. Az egyes források saját dobozában is választható
+betűtípus a meglévő listából, a főszöveghez és bármely kommentárhoz külön.
+Ez felülírja a közös választást, és a forrással együtt mozog a hasábok között;
+törölve a főszöveg saját közös beállítása, illetve a kommentárok közös
+betűcsaládlistája érvényes. A konfigurációban ez a forrás `font` mezője.
+A kiválasztott fontnak telepítve kell lennie, vagy a projekt `fonts/`
 mappájába kell kerülnie. A repó tartalmazza a Taamey Frank CLM, Frank Ruehl CLM,
 SBL Hebrew, Frank Ruhl Libre, David Libre, Noto Serif Hebrew és Noto Sans Hebrew
 fontokat, így a szerveren a `git pull` után külön telepítés nélkül használhatók.

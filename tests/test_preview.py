@@ -50,6 +50,21 @@ class PreviewConfigurationTests(unittest.TestCase):
         self.assertEqual(result["layout"]["main_font"], "SBL Hebrew")
         self.assertEqual(result["layout"]["fonts"], ["David Libre"])
 
+    def test_individual_font_is_saved_and_can_be_cleared(self):
+        source = {"main": {"url": "https://www.sefaria.org/Genesis.1.1"},
+                  "rashi": {"url": "https://www.sefaria.org/Rashi_on_Genesis.1.1"}}
+        with (patch.object(app, "sources", source), patch.object(app, "sample_mode", False),
+              patch.object(app, "render_preview") as render,
+              patch.object(app, "schedule_preview_reflow") as reflow):
+            app.set_source_font("rashi", "David Libre")
+            result = app.make_config()
+            self.assertEqual(result["rashi"]["font"], "David Libre")
+            self.assertEqual(result["stacks"][app.active_stack]["sources"]["rashi"]["font"], "David Libre")
+            app.set_source_font("rashi", None)
+            self.assertNotIn("font", source["rashi"])
+        self.assertEqual(render.call_count, 2)
+        self.assertEqual(reflow.call_count, 2)
+
     def test_sample_mode_uses_matching_local_source(self):
         source = {
             "main": {
@@ -142,6 +157,24 @@ class SourcePlacementTests(unittest.TestCase):
 
 
 class LivePreviewTests(unittest.TestCase):
+    def test_bottom_preview_keeps_fonts_for_each_source_and_overflow(self):
+        sources = {"main": {}, "rashi": {"font": "David Libre"},
+                   "extra_1": {"font": "SBL Hebrew"}}
+        slots = {"right": "", "left": "rashi", "bottom": ""}
+        layout = {"main": [], "streams": {
+            "L": {"atoms": [{"s": "rashi", "t": "one"}]},
+            "B1": {"atoms": [{"s": "extra_1", "t": "two"}]},
+        }}
+        pages = [{"a": 0, "b": 0, "rs": [{"k": "L", "f": 0, "t": 1},
+                                                {"k": "B1", "f": 0, "t": 1}]}]
+        with (patch.object(app, "sources", sources), patch.object(app, "preview_sources", {
+                "main": {}, "rashi": {}, "extra_1": {}}),
+              patch.object(app, "slot_values", slots), patch.object(app, "preview_slots", slots),
+              patch.object(app, "preview_layout", layout), patch.object(app, "preview_pages", pages)):
+            self.assertEqual(app.page_preview_content(0)["bottom_parts"],
+                             [("rashi", "one"), ("extra_1", "two")])
+            self.assertIn("David Libre", app.preview_font_style("rashi"))
+
     def test_font_buttons_use_shared_settings_and_respect_limits(self):
         settings = app.initial_settings({})
         class Control:
@@ -235,7 +268,7 @@ class LivePreviewTests(unittest.TestCase):
         pages = [{"a": 0, "b": 1, "mode": "flow",
                   "top": [{"k": "R", "f": 0, "t": 1}, {"k": "R", "f": 1, "t": 2}], "rs": []}]
         layout = {"main": [{"t": "main"}], "streams": {
-            "R": {"atoms": [{"t": "first"}, {"t": "second"}]},
+            "R": {"atoms": [{"s": "abudraham", "t": "first"}, {"s": "abudraham", "t": "second"}]},
         }}
         sources = {"main": {}, "abudraham": {}}
         slots = {"right": "abudraham", "left": "", "bottom": ""}
@@ -249,6 +282,7 @@ class LivePreviewTests(unittest.TestCase):
         ):
             content = app.page_preview_content(0)
         self.assertEqual((content["right"], content["left"]), ("first", "second"))
+        self.assertEqual((content["right_source"], content["left_source"]), ("abudraham", "abudraham"))
 
     def test_preview_rejects_cached_pages_for_other_sources(self):
         slots = {"right": "", "left": "", "bottom": ""}
