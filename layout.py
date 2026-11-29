@@ -10,6 +10,7 @@ import yaml
 
 DEFAULTS = {
     "slots": {"right": "abudraham", "left": "rashi", "bottom": "vitry"},
+    "enabled": {"right": True, "left": True, "bottom": True},
     "page": {"width_cm": 21.0, "height_cm": 29.7, "margin_x_cm": 1.4, "margin_top_cm": 1.4, "margin_bottom_cm": 1.7},
     "ratio": [1.0, 1.5, 1.0],        # jobb oszlop : főszöveg : bal oszlop
     "gutter_pt": 9, "gap_pt": 8,
@@ -105,7 +106,7 @@ def build_layout(page, cfg, out):
     role_stream = {}
     for slot, key in slotkey.items():
         sid = L["slots"].get(slot)
-        atoms = sorted(src.get(sid, []), key=lambda x: x["a"])      # stabil: eredeti sorrend marad
+        atoms = sorted(src.get(sid, []) if L["enabled"][slot] else [], key=lambda x: x["a"])
         streams[key] = {"label": labels.get(sid, ""), "atoms": atoms}
         if sid:
             role_stream[sid] = key
@@ -115,7 +116,7 @@ def build_layout(page, cfg, out):
             raise ValueError(f"A további kommentár hiányzik a feldolgozott szövegből: {role}")
         key = f"B{i}"
         bottom_streams.append(key)
-        streams[key] = {"label": labels[role], "atoms": src[role]}
+        streams[key] = {"label": labels[role], "atoms": src[role] if L["enabled"]["bottom"] else []}
         role_stream[role] = key
     tablet_commentary = L.get("tablet_commentary")
     if tablet_commentary not in src:
@@ -126,8 +127,9 @@ def build_layout(page, cfg, out):
         )
     # főszöveg + jegyzetszám-jelek (az Abudraham-pontok horgonyán)
     marks = {}
-    for n, note in enumerate(page["notes"], 1):
-        marks.setdefault(note["anchor_w"][0], []).append(str(n))
+    if any(L["enabled"][slot] and role == "abudraham" for slot, role in L["slots"].items()):
+        for n, note in enumerate(page["notes"], 1):
+            marks.setdefault(note["anchor_w"][0], []).append(str(n))
     main = [{"t": w["text"], "glue": w["glue"], "k": ",".join(marks.get(i, [])),
              "v": w.get("verse", "")}
             for i, w in enumerate(page["main"])]
@@ -151,7 +153,7 @@ def build_layout(page, cfg, out):
                               for key, source in
                               [(role, cfg[role]) for role in ("main", "abudraham", "rashi", "vitry")
                                if role in cfg] + list(additional.items())},
-            "slots": L["slots"],
+            "slots": L["slots"], "enabled": L["enabled"],
             "tablet_mode": bool(L["tablet_mode"]),
             "tablet_commentary": tablet_commentary,
             "tablet_stream": role_stream.get(tablet_commentary)}

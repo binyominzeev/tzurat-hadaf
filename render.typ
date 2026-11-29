@@ -22,14 +22,25 @@
     let e = p.top.at(0)
     block(width: 100%, height: Hbody, clip: true,
       col-body(S.at(e.k).label, sl(e), cont-of(e)))
-  } else if p.mode == "3" or p.mode == "flow" {
-    let col(e) = block(width: 100%, height: T, clip: true, col-body(S.at(e.k).label, sl(e), cont-of(e)))
+  } else if p.mode == "3" or p.mode == "flow" or p.mode == "side-tail-3" or p.mode == "side-tail-flow" {
+    let col(e) = block(width: 100%, height: T, clip: true,
+      if e.t > e.f { col-body(S.at(e.k).label, sl(e), cont-of(e)) })
     block(width: 100%, height: T, grid(
       columns: (w-right, w-main, w-left), column-gutter: gut,
       col(p.top.at(0)),
       block(width: 100%, height: T, render-main(MAIN.slice(p.a, p.b), p.extra * 1pt, p.b < MAIN.len())),
       col(p.top.at(1)),
     ))
+  } else if p.mode == "single" or p.mode == "side-tail-single" {
+    let e = p.top.at(0)
+    let col = block(width: 100%, height: T, clip: true,
+      if e.t > e.f { col-body(S.at(e.k).label, sl(e), cont-of(e)) })
+    let main = block(width: 100%, height: T, render-main(MAIN.slice(p.a, p.b), p.extra * 1pt, p.b < MAIN.len()))
+    if cfg.enabled.right {
+      grid(columns: (w-right, w-main), column-gutter: gut, col, main)
+    } else {
+      grid(columns: (w-main, w-left), column-gutter: gut, main, col)
+    }
   } else if p.mode == "none" {
     block(width: 100%, height: T, align(center, block(width: w-main-solo, render-main(MAIN.slice(p.a, p.b), p.extra * 1pt, p.b < MAIN.len()))))
   }
@@ -37,11 +48,9 @@
     let all = ()
     for r in p.rs { all += S.at(r.k).atoms.slice(r.f, r.t) }
     if p.mode != "tail" {
-      // a kis maradék rést szétosztjuk; a nagy rés (dokumentum vége) nem nyúlik szét
-      let extra = calc.min(p.slack, 2 * G.side_size * (1 + G.side_leading)) * 1pt
-      v(gap / 2 + extra / 2)
+      v(gap / 2)
       line(length: 100%, stroke: 0.5pt)
-      v(gap / 2 + extra / 2)
+      v(gap / 2)
     }
     let cells = ()
     let c = 0

@@ -22,7 +22,8 @@
   let hi = calc.min(400, calc.max(0, end - c))
   while lo < hi {
     let mid = calc.quo(lo + hi + 1, 2)
-    if hgt(w, col-body(S.at(k).label, atoms.slice(c, c + mid), false)) <= cap { lo = mid } else { hi = mid - 1 }
+    let cont = c + mid < atoms.len() and not atoms.at(c + mid).f
+    if hgt(w, col-body(S.at(k).label, atoms.slice(c, c + mid), cont)) <= cap { lo = mid } else { hi = mid - 1 }
   }
   lo
 }
@@ -38,6 +39,12 @@
     let n1 = fill-col(k, c, T, w-right, elig(k, b))
     let n2 = fill-col(k, c + n1, T, w-left, elig(k, b))
     ((k: k, f: c, t: c + n1), (k: k, f: c + n1, t: c + n1 + n2))
+  } else if mode == "single" {
+    let k = if cfg.enabled.right { "R" } else { "L" }
+    let c = cur.at(k)
+    let w = if k == "R" { w-right } else { w-left }
+    let n = fill-col(k, c, T, w, elig(k, b))
+    ((k: k, f: c, t: c + n),)
   } else { () }
 }
 
@@ -48,6 +55,7 @@
 }
 
 #let bottom-ranges(top, cur, b) = {
+  if not cfg.enabled.bottom { return () }
   let ends = cur
   for e in top { ends.insert(e.k, e.t) }
   let rs = ()
@@ -64,7 +72,8 @@
   let hi = calc.min(400, atoms.len() - c)
   while lo < hi {
     let mid = calc.quo(lo + hi + 1, 2)
-    if hgt(wcol-b, bottom-body(atoms.slice(c, c + mid), false)) <= cap { lo = mid } else { hi = mid - 1 }
+    let cont = c + mid < atoms.len() and not atoms.at(c + mid).f
+    if hgt(wcol-b, bottom-body(atoms.slice(c, c + mid), cont)) <= cap { lo = mid } else { hi = mid - 1 }
   }
   lo
 }
@@ -91,7 +100,8 @@
   let hb = 0pt
   let c = 0
   for n in ns {
-    let h = hgt(wcol-b, bottom-body(atoms.slice(c, c + n), false))
+    let cont = c + n < atoms.len() and not atoms.at(c + n).f
+    let h = hgt(wcol-b, bottom-body(atoms.slice(c, c + n), cont))
     if h > hb { hb = h }
     c += n
   }
@@ -107,7 +117,7 @@
 }
 
 #let wm-of(mode) = if mode == "none" { w-main-solo } else { w-main }
-#let main-h(mode, a, b, extra) = hgt(wm-of(mode), render-main(MAIN.slice(a, b), extra, false))
+#let main-h(mode, a, b, extra) = hgt(wm-of(mode), render-main(MAIN.slice(a, b), extra, b < MAIN.len()))
 #let tablet-main-h(a, b) = hgt(Wbody, render-main(MAIN.slice(a, b), 0pt, false))
 
 #let advance(cur, top, rs) = {
@@ -137,7 +147,7 @@
     let mid = calc.quo(lo + hi + 1, 2)
     if bottom-split(atoms.slice(0, mid)).hb <= cap { lo = mid } else { hi = mid - 1 }
   }
-  calc.max(lo, 1)
+  lo
 }
 
 #let spec(a, b, mode, T, extra, top, rs, bs, slack, cur) = (
@@ -146,9 +156,18 @@
 )
 
 #let plan-tail(cur) = {
+  if not cfg.enabled.bottom {
+    let mode = if cfg.enabled.right and cfg.enabled.left {
+      if cur.R < nstream("R") and cur.L < nstream("L") { "3" } else { "flow" }
+    } else { "single" }
+    let top = top-fill(mode, cur, Hplan, MAIN.len() + 1)
+    return spec(MAIN.len(), MAIN.len(), "side-tail-" + mode, Hplan, 0pt, top, (),
+      (ns: (), hb: 0pt), 0pt, cur)
+  }
   let rs = ()
   for k in stream-keys { if cur.at(k) < nstream(k) { rs.push((k: k, f: cur.at(k), t: nstream(k))) } }
   let n = fit-bottom(ranges-atoms(rs), Hplan)
+  assert(n > 0, message: "A kommentár egyetlen szava sem fér el az oldalon a megadott méretekkel.")
   let rs2 = take-ranges(rs, n)
   let bs = bottom-split(ranges-atoms(rs2))
   spec(MAIN.len(), MAIN.len(), "tail", 0pt, 0pt, (), rs2, bs, 0pt, cur)
@@ -177,7 +196,11 @@
 #let plan-page(a, cur) = {
   let N = MAIN.len()
   if a >= N { return plan-tail(cur) }
-  let mode = if cur.R < nstream("R") and cur.L < nstream("L") { "3" } else if cur.R < nstream("R") or cur.L < nstream("L") { "flow" } else { "none" }
+  let mode = if cur.R < nstream("R") or cur.L < nstream("L") {
+    if not cfg.enabled.right or not cfg.enabled.left { "single" }
+    else if cur.R < nstream("R") and cur.L < nstream("L") { "3" }
+    else { "flow" }
+  } else { "none" }
   let feasible(b) = {
     let M = main-h(mode, a, b, 0pt)
     evaluate(mode, cur, b, M).total <= Hplan
@@ -194,6 +217,8 @@
   let ev = evaluate(mode, cur, b, M)
 
   if lo == a {
+    assert(cfg.enabled.bottom and ev.rs.len() > 0 and M <= Hplan,
+      message: "A szöveg nem fér el az oldalon a megadott méretekkel.")
     // túlcsordulás: az alsó sávba csak annyi megy, amennyi elfér, a többi a következő oldalra
     let cap = Hplan - M - gap
     let n = fit-bottom(ranges-atoms(ev.rs), cap)
@@ -225,7 +250,19 @@
       if main-h(mode, a, b, mid) <= T { e_lo = mid } else { e_hi = mid }
     }
   }
-  spec(a, b, mode, T, e_lo, ev2.top, ev2.rs, ev2.bs, calc.max(0pt, Hplan - ev2.total), cur)
+  let actual = main-h(mode, a, b, e_lo)
+  for (i, e) in ev2.top.enumerate() {
+    if e.t > e.f {
+      let atoms = atoms-of(e.k)
+      let cont = e.t < atoms.len() and not atoms.at(e.t).f
+      let w = if mode == "single" {
+        if cfg.enabled.right { w-right } else { w-left }
+      } else if i == 0 { w-right } else { w-left }
+      actual = calc.max(actual, hgt(w, col-body(S.at(e.k).label, atoms.slice(e.f, e.t), cont)))
+    }
+  }
+  spec(a, b, mode, actual, e_lo, ev2.top, ev2.rs, ev2.bs,
+    calc.max(0pt, Hplan - actual - if ev2.rs.len() > 0 { gap + ev2.bs.hb } else { 0pt }), cur)
 }
 
 #let rem(cur) = {

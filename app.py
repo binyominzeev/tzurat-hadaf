@@ -64,6 +64,7 @@ LAYOUT_DEFAULTS = {
     "tablet_mode": False,
     "tablet_commentary": None,
     "slots": {"right": "abudraham", "left": "rashi", "bottom": "vitry"},
+    "enabled": {"right": True, "left": True, "bottom": True},
 }
 NUMERIC_FIELDS = {
     "page_width": (10.0, 50.0, 0.1, "Oldalszélesség (cm)"),
@@ -204,7 +205,8 @@ TORAH_STACK = {
                   "url": "https://www.sefaria.org/Rashi_on_Genesis.1.1-5", "label": 'רש"י',
                   "corrections": True},
     },
-    "slots": {"right": "", "left": "rashi", "bottom": ""},
+    "slots": {"right": "", "left": "", "bottom": "rashi"},
+    "enabled": {"right": False, "left": False, "bottom": True},
 }
 stacks = {
     name: copy.deepcopy(stack)
@@ -220,6 +222,7 @@ if active_stack not in stacks:
 stack_tabs = None
 sefaria_titles = []
 slot_controls = {}
+slot_switches = {}
 source_assignment_controls = {}
 numeric_controls = {}
 layout_controls = {}
@@ -541,6 +544,7 @@ def snapshot_stack() -> None:
     stacks[active_stack] = {
         "sources": copy.deepcopy(sources),
         "slots": copy.deepcopy(slot_values),
+        "enabled": copy.deepcopy(settings["enabled"]),
     }
 
 
@@ -583,7 +587,8 @@ def make_config() -> dict:
         "preview_tab": preview_tab,
     }
     result["stacks"] = {
-        name: {"sources": copy.deepcopy(sources), "slots": copy.deepcopy(slot_values)}
+        name: {"sources": copy.deepcopy(sources), "slots": copy.deepcopy(slot_values),
+               "enabled": copy.deepcopy(settings["enabled"])}
         if name == active_stack
         else copy.deepcopy(stack)
         for name, stack in stacks.items()
@@ -654,6 +659,7 @@ def load_preview_pages(*, startup: bool = False) -> bool:
         expected_sources = {key: {"version": "hebrew", **{k: v for k, v in source.items() if k != "file"}}
                             for key, source in sources.items()}
         if (layout.get("source_config") != expected_sources or layout.get("slots") != slot_values
+                or layout.get("enabled", LAYOUT_DEFAULTS["enabled"]) != settings["enabled"]
                 or bool(layout.get("tablet_mode")) != settings["tablet_mode"]):
             if startup:
                 print("A korábbi előnézet eltér a beállításoktól; az oldalbeosztás újraszámolódik.")
@@ -728,7 +734,7 @@ def page_preview_content(index: int) -> dict:
         content[slot] = text
         content[f"{slot}_source"] = role
         content[f"{slot}_label"] = source_label(role) if role else "—"
-    if (page.get("mode") == "flow" and len(top_ranges) == 2
+    if (page.get("mode") in ("flow", "side-tail-flow") and len(top_ranges) == 2
             and slot_values == preview_slots and same_preview_sources()):
         for slot, segment in zip(("right", "left"), top_ranges):
             atoms = streams.get(segment["k"], {}).get("atoms", [])
@@ -849,7 +855,7 @@ def render_preview() -> None:
     main = page_content["main"]
     if not has_pages:
         main = html.escape(" ".join(main.split())[:850])
-    columns = []
+    columns = {}
     page_w = max(float(settings["page_width"]), 1)
     page_h = max(float(settings["page_height"]), 1)
     side_line_height = 1 + float(settings["side_leading_em"])
@@ -857,9 +863,11 @@ def render_preview() -> None:
     main_size = 3.52778 * float(settings["main_size_pt"]) / page_w
     gutter = 3.52778 * float(settings["gutter_pt"]) / page_w
     for slot in ("right", "left"):
+        if not settings["enabled"][slot]:
+            continue
         label = page_content[f"{slot}_label"]
         text = page_content[slot]
-        columns.append(
+        columns[slot] = (
             f'<section class="preview-column preview-drop" data-slot="{slot}" '
             f'style="font-size:{side_size:g}cqw;line-height:{side_line_height:g};'
             f'{preview_font_style(page_content.get(f"{slot}_source", slot_values.get(slot, "")))}">'
@@ -883,7 +891,10 @@ def render_preview() -> None:
         f'<span style="{preview_font_style(role)}">{html.escape(" ".join(text.split()))}</span>'
         for role, text in bottom_parts if text
     ) or "—"
-    ratio = [max(float(settings[f"ratio_{name}"]), 0.1) for name in ("right", "main", "left")]
+    active_columns = [slot for slot in ("right", "main", "left")
+                      if slot == "main" or settings["enabled"][slot]]
+    ratio = " ".join(f'{max(float(settings[f"ratio_{slot}"]), 0.1):g}fr' for slot in active_columns)
+    column_html = "".join(main_column if slot == "main" else columns[slot] for slot in active_columns)
     padding_x = float(settings["margin_x"]) / page_w * 100
     padding_top = float(settings["margin_top"]) / page_w * 100
     padding_bottom = float(settings["margin_bottom"]) / page_w * 100
@@ -892,24 +903,30 @@ def render_preview() -> None:
         page = preview_pages[page_index]
         top_height = max(float(page.get("T", 0)), 0)
         bottom_height = max(float(page.get("hb", 0)), 0)
-        bottom_percent = max(8, min(80, 100 * bottom_height / max(top_height + bottom_height, 1)))
+        top_style = f"flex:none;height:{3.52778 * top_height / page_w:g}cqw"
+        bottom_style = f"height:{3.52778 * bottom_height / page_w:g}cqw"
     else:
-        bottom_percent = 24
+        top_style = ""
+        bottom_style = "height:24%"
     gap = 3.52778 * float(settings["gap_pt"]) / page_w
+    bottom_section = ""
+    if settings["enabled"]["bottom"] and (not has_pages or preview_pages[page_index].get("rs")):
+        bottom_section = f"""
+      <div class="preview-bottom preview-drop" data-slot="bottom"
+        style="{bottom_style};margin-top:{gap:g}cqw;font-size:{side_size:g}cqw;line-height:{side_line_height:g}">
+        {preview_font_toolbar("side_size_pt", "bottom")}
+        {preview_slot_heading("bottom", bottom_label)}
+        <p style="column-count:{int(settings['bottom_cols'])};column-gap:{gutter:g}cqw">{bottom_html}</p>
+      </div>"""
     page_html = f"""
     <div class="preview-paper" style="aspect-ratio:{page_w:g}/{page_h:g};
       padding-left:{padding_x:g}%;padding-right:{padding_x:g}%;
       padding-top:{padding_top:g}%;padding-bottom:{padding_bottom:g}%;
       font-family:{font_family},serif">
-      <div class="preview-columns" style="grid-template-columns:{ratio[0]}fr {ratio[1]}fr {ratio[2]}fr;gap:{gutter:g}cqw">
-        {columns[0]}{main_column}{columns[1]}
+      <div class="preview-columns" style="grid-template-columns:{ratio};gap:{gutter:g}cqw;{top_style}">
+        {column_html}
       </div>
-      <div class="preview-bottom preview-drop" data-slot="bottom"
-        style="height:{bottom_percent:g}%;margin-top:{gap:g}cqw;font-size:{side_size:g}cqw;line-height:{side_line_height:g}">
-        {preview_font_toolbar("side_size_pt", "bottom")}
-        {preview_slot_heading("bottom", bottom_label)}
-        <p style="column-count:{int(settings['bottom_cols'])};column-gap:{gutter:g}cqw">{bottom_html}</p>
-      </div>
+      {bottom_section}
     </div>"""
     preview_area.clear()
     with preview_area:
@@ -1098,10 +1115,11 @@ def available_slot(key: str, slots: dict) -> Optional[str]:
 def refresh_source_assignments() -> None:
     for key, (label, button) in source_assignment_controls.items():
         if key not in ROLE_LABELS:
-            label.text = "Elhelyezve: Alsó sáv"
+            label.text = "Elhelyezve: Alsó sáv" + ("" if settings["enabled"]["bottom"] else " (kikapcsolva)")
             button.set_visibility(False)
             continue
-        assigned = [SLOT_LABELS[slot] for slot, selected in slot_values.items()
+        assigned = [SLOT_LABELS[slot] + ("" if settings["enabled"][slot] else " (kikapcsolva)")
+                    for slot, selected in slot_values.items()
                     if selected == key and slot in SLOT_LABELS]
         if assigned:
             label.text = "Elhelyezve: " + ", ".join(assigned)
@@ -1153,13 +1171,20 @@ def switch_stack(name: Optional[str]) -> None:
 
 
 def load_stack(name: str) -> None:
-    global sources, slot_values, previews, active_stack
+    global sources, slot_values, previews, active_stack, updating_slots
     active_stack = name
     sources = copy.deepcopy(stacks[name].get("sources", {}))
     slot_values = {**{slot: "" for slot in SLOT_LABELS}, **copy.deepcopy(stacks[name].get("slots", {}))}
+    settings["enabled"] = {**LAYOUT_DEFAULTS["enabled"], **stacks[name].get("enabled", {})}
     previews = {}
-    for slot, control in slot_controls.items():
-        control.value = slot_values.get(slot, "")
+    updating_slots = True
+    try:
+        for slot, control in slot_controls.items():
+            control.value = slot_values.get(slot, "")
+        for slot, control in slot_switches.items():
+            control.value = settings["enabled"][slot]
+    finally:
+        updating_slots = False
     if sample_mode and not stack_matches_samples(sources):
         sample_switch.value = False
     refresh_sources()
@@ -1667,6 +1692,14 @@ def set_slot(slot: str, value) -> None:
     render_preview()
     schedule_preview_reflow()
 
+def set_slot_enabled(slot: str, value: bool) -> None:
+    if updating_slots:
+        return
+    settings["enabled"][slot] = bool(value)
+    refresh_source_assignments()
+    render_preview()
+    schedule_preview_reflow()
+
 
 def set_sample_mode(value: bool) -> None:
     global sample_mode
@@ -1911,17 +1944,22 @@ with ui.column().classes("w-full max-w-[1500px] mx-auto p-4 md:p-8 gap-5"):
                             lambda event, k=key: set_numeric(k, event.value)
                         )
                         layout_controls[key] = control
-                with ui.row().classes("w-full"):
+                with ui.row().classes("w-full items-start"):
                     for slot, label in SLOT_LABELS.items():
-                        control = ui.select(
-                            {"": "— nincs —", **{key: source_label(key) for key in sources
-                                                  if key != "main" and key in ROLE_LABELS}},
-                            label=label,
-                            value=slot_values.get(slot, ""),
-                        ).classes("flex-1").on_value_change(
-                            lambda event, s=slot: set_slot(s, event.value)
-                        )
-                        slot_controls[slot] = control
+                        with ui.column().classes("flex-1 gap-0"):
+                            slot_switches[slot] = ui.switch(
+                                label, value=settings["enabled"][slot],
+                                on_change=lambda event, s=slot: set_slot_enabled(s, event.value),
+                            )
+                            control = ui.select(
+                                {"": "— nincs —", **{key: source_label(key) for key in sources
+                                                      if key != "main" and key in ROLE_LABELS}},
+                                label=label,
+                                value=slot_values.get(slot, ""),
+                            ).classes("w-full").on_value_change(
+                                lambda event, s=slot: set_slot(s, event.value)
+                            )
+                            slot_controls[slot] = control
                 ui.select(
                     MAIN_FONTS,
                     label="Főszöveg betűtípusa",

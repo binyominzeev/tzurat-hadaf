@@ -112,6 +112,73 @@ class VerseCommentaryTests(unittest.TestCase):
 
 
 class PaginationTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("typst") and shutil.which("pdftotext"),
+                         "Typst és pdftotext szükséges")
+    def test_disabled_bands_and_side_overflow_preserve_text(self):
+        root = Path(__file__).resolve().parents[1]
+        for side in (None, "right", "left"):
+            with self.subTest(side=side), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                for name in ("lib.typ", "measure.typ", "render.typ"):
+                    shutil.copy(root / name, work / name)
+                out = work / "out"
+                out.mkdir()
+                page = {"main": [{"text": "mainword", "glue": False}] * 20,
+                        "notes": [], "unit_notes": [], "variants": [], "commentary": {
+                            "rashi": [{"anchor_w": 0, "number": "",
+                                       "words": [("commentword", False)] * 900}],
+                            "extra_1": [{"anchor_w": 0, "number": "",
+                                         "words": [("hiddenword", False)]}],
+                        }}
+                slots = {"right": "", "left": "", "bottom": ""}
+                slots[side or "bottom"] = "rashi"
+                enabled = {"right": side == "right", "left": side == "left", "bottom": side is None}
+                cfg = {"rashi": {"label": "Rashi"},
+                       "additional_commentaries": {"extra_1": {"label": "Extra"}},
+                       "layout": {"slots": slots, "enabled": enabled}}
+                data = build_layout(page, cfg, out)
+                self.assertEqual(data["enabled"], enabled)
+                result = subprocess.run(
+                    ["typst", "query", "measure.typ", "<pages>", "--field", "value", "--one"],
+                    cwd=work, capture_output=True, text=True, check=True)
+                pages = json.loads(result.stdout)
+                if side:
+                    self.assertTrue(any(p["mode"] == "side-tail-single" for p in pages))
+                    self.assertTrue(all(not p["rs"] for p in pages))
+                (out / "pages.json").write_text(json.dumps(pages), encoding="utf-8")
+                subprocess.run(["typst", "compile", "render.typ", "out/page.pdf"],
+                               cwd=work, capture_output=True, text=True, check=True)
+                text = subprocess.run(["pdftotext", "out/page.pdf", "-"], cwd=work,
+                                      capture_output=True, text=True, check=True).stdout
+                self.assertEqual(text.count("mainword"), 20)
+                self.assertEqual(text.count("commentword"), 900)
+                self.assertEqual(text.count("hiddenword"), int(side is None))
+
+    @unittest.skipUnless(shutil.which("typst"), "Typst szükséges")
+    def test_short_main_does_not_reserve_invisible_stretch_above_bottom(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for name in ("lib.typ", "measure.typ"):
+                shutil.copy(root / name, work / name)
+            out = work / "out"
+            out.mkdir()
+            page = {"main": [{"text": "main", "glue": False}], "notes": [],
+                    "unit_notes": [], "variants": [], "commentary": {
+                        "rashi": [{"anchor_w": 0, "number": "", "words": [("comment", False)]}]}}
+            heights = []
+            for stretch in (0, 1):
+                cfg = {"rashi": {"label": "Rashi"}, "layout": {
+                    "slots": {"right": "", "left": "", "bottom": "rashi"},
+                    "enabled": {"right": False, "left": False, "bottom": True},
+                    "max_stretch": stretch}}
+                build_layout(page, cfg, out)
+                result = subprocess.run(
+                    ["typst", "query", "measure.typ", "<pages>", "--field", "value", "--one"],
+                    cwd=work, capture_output=True, text=True, check=True)
+                heights.append(json.loads(result.stdout)[0]["T"])
+            self.assertAlmostEqual(heights[0], heights[1], places=2)
+
     @unittest.skipUnless(shutil.which("typst") and shutil.which("pdffonts"),
                          "Typst és pdffonts szükséges")
     def test_individual_fonts_are_used_in_measured_and_rendered_sources(self):

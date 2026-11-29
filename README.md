@@ -1,6 +1,6 @@
 # Cúrat HáDáf – automatikus daf-elrendezésű PDF héber forrásszövegekből
 
-Héber szövegből (pl. szidur) és a hozzá tartozó kommentárokból **curát hádáf** (Vilna-daf jellegű) elrendezésű, többoldalas PDF-et generál: középen a főszöveg, körülötte a kommentárok, az oldalak pedig hézagmentesen kitöltöttek.
+Héber szövegből (pl. szidur) és a hozzá tartozó kommentárokból **curát hádáf** (Vilna-daf jellegű) elrendezésű, többoldalas PDF-et generál: középen a főszöveg, körülötte a kommentárok.
 
 A jelenlegi **pilot**: *Siddur Ashkenaz – Birkot Kriát Smá, első brácha (Yotzer Or)* főszöveggel, három kommentárral:
 
@@ -169,6 +169,13 @@ Az új kommentár automatikusan szabad hasábba vagy az alsó sávba kerül, ha 
 szabad hely. Az elhelyezetlen forrás nem szerepel a PDF-ben; ezt a felület jelzi,
 és szabad hely esetén az „Elhelyezés szabad helyre” gombbal helyezhető el.
 A hely az oldalbeállításoknál bármikor módosítható.
+A jobb, bal és alsó sáv külön kapcsolható; a kikapcsolás megőrzi a
+forrásválasztást, de az adott sávot nem jeleníti meg. A kikapcsolt oldalsó
+sáv helyét a megmaradó hasábok foglalják el. Az alsó sáv kikapcsolásakor a
+további alsó kommentárok sem jelennek meg, az oldalsó kommentár folytatása
+pedig az oldalsó sávban, szükség esetén új oldalon marad. Például a két
+oldalsó sáv kikapcsolásával és Rási alsó sávba rendelésével egyszerű Tóra–Rási
+elrendezés készíthető. A sávkapcsolók állapota a forráskészlettel együtt mentődik.
 A három eredeti szerep mellett az „Új szöveg” ablakban további kommentárok is
 felvehetők a „További kommentár · alsó sáv” szereppel. Ezek az alsó sávban,
 külön folyamként jelennek meg, és szükség esetén következő oldalon folytatódnak.
@@ -329,13 +336,13 @@ Oldalanként egy elem:
 
 ## A tördelőalgoritmus (oldalanként)
 
-**Módok:** `3` = jobb oszlop | főszöveg | bal oszlop. `flow` = az egyik oldalsó folyam elfogyott, a másik folytatódik mindkét oldalsó hasábon (jobb → bal). `none` = mindkettő elfogyott, a főszöveg középre kerül. `tail` = a főszöveg elfogyott, a maradék kommentár teljes szélességű hasábokban folytatódik.
+**Módok:** `3` = jobb oszlop | főszöveg | bal oszlop. `flow` = az egyik oldalsó folyam elfogyott, a másik folytatódik mindkét bekapcsolt oldalsó hasábon (jobb → bal). `single` = csak az egyik oldalsó hasáb aktív. `none` = nincs oldalsó kommentár. `tail` = a főszöveg elfogyott, a maradék kommentár az alsó hasábokban folytatódik; kikapcsolt alsó sávnál `side-tail-*` módban az oldalsó hasábban folytatódik.
 
 1. **Legtöbb főszöveg-szó**: bisection a `b` végindexen. Adott `b`-re: `M` = a főszöveg-részlet mért magassága. Az oldalsó hasábok `M` magasságig töltődnek szó szintű bisectionnel (`fill-col`, a hasábcímke magassága beleszámít). Az alsó sávba kerül, ami a `b`-ig horgonyzott, de még el nem helyezett kommentár. Ezt `bottom-split` osztja el kiegyensúlyozottan `bottom_cols` hasábra. Megfelel, ha `M + gap + hb ≤ Hplan`.
 2. **Kitöltés**: a felső zóna magassága `T ∈ [M, M·(1+max_stretch)]` közt nő, amíg az oldal tele nem lesz (bisection).
 3. **Főszöveg-sortávolság**: bisection `extra`-ra, hogy a főszöveg magassága `T` legyen.
 4. **Túlcsordulás** (ha `b = a+1` sem fér el): az alsó sávba csak annyi kerül, amennyi elfér, a többi a következő oldalra csúszik.
-5. Dokumentum vége: az utolsó oldal természetes módon nincs tele, és a maradék rés nem nyúlik szét a vonal körül (legfeljebb 2 sornyi).
+5. A felső blokk ténylegesen mért magasságát használjuk, így a kihasználatlan nyújtási keret nem hoz létre hézagot az alsó sáv előtt. Az utolsó oldalon, illetve rövidebb kommentár mellett természetes üres hely maradhat; a sortávolságot a `max_stretch` korlátozza.
 
 ### Fontos tervezési döntések és buktatók
 
@@ -362,6 +369,7 @@ vitry:     {url: …, label: 'מחזור ויטרי', cut_before: "אהבת עו
 overrides: {abudraham: {}}
 layout:                                    # minden mező elhagyható
   slots: {right: abudraham, left: rashi, bottom: vitry}
+  enabled: {right: true, left: true, bottom: true} # a hiányzó kapcsolók alapból be vannak kapcsolva
   page: {width_cm: 21.0, height_cm: 29.7, margin_x_cm: 1.4, margin_top_cm: 1.4, margin_bottom_cm: 1.7}
   ratio: [1.0, 1.5, 1.0]
   main_size_pt: 13

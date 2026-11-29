@@ -9,6 +9,15 @@ import app
 
 
 class PreviewConfigurationTests(unittest.TestCase):
+    def test_band_settings_are_saved_with_stack_without_removing_sources(self):
+        settings = app.initial_settings({"layout": {"enabled": {"right": False, "left": False}}})
+        slots = {"right": "", "left": "", "bottom": "rashi"}
+        with patch.object(app, "settings", settings), patch.object(app, "slot_values", slots):
+            result = app.make_config()
+        self.assertEqual(result["layout"]["enabled"], {"right": False, "left": False, "bottom": True})
+        self.assertEqual(result["stacks"][app.active_stack]["enabled"], result["layout"]["enabled"])
+        self.assertEqual(result["layout"]["slots"]["bottom"], "rashi")
+
     def test_preview_position_is_saved_with_configuration(self):
         with patch.object(app, "preview_tab", "pdf"), patch.object(app, "preview_page_index", 3):
             result = app.make_config()

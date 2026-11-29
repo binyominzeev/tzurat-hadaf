@@ -10,11 +10,13 @@
 #let gut = G.gutter * 1pt
 #let gap = G.gap * 1pt
 #let nb = G.bottom_cols
-#let unit-w = (Wbody - 2 * gut) / G.ratio.sum()
+#let side-count = int(cfg.enabled.right) + int(cfg.enabled.left)
+#let side-ratio = (if cfg.enabled.right { G.ratio.at(0) } else { 0 }) + (if cfg.enabled.left { G.ratio.at(2) } else { 0 })
+#let unit-w = (Wbody - side-count * gut) / (G.ratio.at(1) + side-ratio)
 #let w-right = unit-w * G.ratio.at(0)
 #let w-main = unit-w * G.ratio.at(1)
 #let w-left = unit-w * G.ratio.at(2)
-#let w-main-solo = Wbody * 0.72
+#let w-main-solo = if side-count < 2 { Wbody } else { Wbody * 0.72 }
 #let wcol-b = (Wbody - (nb - 1) * gut) / nb
 #let mark-color = rgb("#a02020")
 
