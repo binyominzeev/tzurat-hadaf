@@ -1,11 +1,13 @@
 import subprocess
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import app
+from layout import build_layout
 
 
 class PreviewConfigurationTests(unittest.TestCase):
@@ -335,6 +337,102 @@ class LivePreviewTests(unittest.TestCase):
             ):
                 self.assertFalse(app.load_preview_pages(startup=True))
             self.assertIn("újraszámolódik", log.call_args.args[0])
+
+
+class PageCountEstimateTests(unittest.TestCase):
+    def test_estimate_is_not_shown_for_changed_sources_or_geometry(self):
+        settings = app.initial_settings({})
+        geometry = {
+            "page_w": 21.0, "page_h": 29.7, "margin_x": 1.4, "margin_top": 1.4,
+            "margin_bottom": 1.7, "ratio": [1.0, 1.5, 1.0], "gutter": 9, "gap": 8,
+            "main_size": 13, "side_size": 8, "main_leading": 0.55,
+            "side_leading": 0.45, "bottom_cols": 3, "max_stretch": 0.3,
+        }
+        pages = [{"mode": "none", "T": 400, "hb": 0, "rs": [], "main_h": 400, "side_h": 0}]
+        label = MagicMock()
+        sources = {"main": {"url": "old"}}
+        slots = {"right": "", "left": "", "bottom": ""}
+        layout = {"geometry": geometry, "enabled": settings["enabled"], "fonts": settings["fonts"],
+                  "main_font": settings["main_font"]}
+        with (patch.object(app, "settings", settings), patch.object(app, "page_count_label", label),
+              patch.object(app, "preview_pages", pages), patch.object(app, "preview_layout", layout),
+              patch.object(app, "sources", sources), patch.object(app, "preview_sources", sources.copy()),
+              patch.object(app, "slot_values", slots), patch.object(app, "preview_slots", slots),
+              patch.object(app, "preview_options", settings["options"].copy()),
+              patch.object(app, "preview_sample_mode", False), patch.object(app, "sample_mode", False)):
+            app.update_page_count(pending=True)
+            self.assertIn("kb. 1 oldal", label.text)
+            settings["main_size_pt"] = 26
+            app.update_page_count(pending=True)
+            self.assertIn("kb. 3 oldal", label.text)
+            app.update_page_count(pending=False)
+            self.assertIn("Legutóbbi tördelés: 1 oldal", label.text)
+            settings["main_size_pt"] = 13
+            settings["page_width"] = 20
+            app.update_page_count(pending=True)
+            self.assertIn("tördelés után", label.text)
+            settings["page_width"] = 21
+            sources["main"] = {"url": "new"}
+            app.update_page_count(pending=True)
+            self.assertIn("tördelés után", label.text)
+
+    def test_no_estimate_without_measurements_or_with_invalid_size(self):
+        self.assertIsNone(app.estimate_page_count([], {}, app.initial_settings({})))
+        settings = app.initial_settings({})
+        geometry = {"page_w": 21, "page_h": 29.7, "margin_x": 1.4, "margin_top": 1.4,
+                    "margin_bottom": 1.7, "ratio": [1, 1.5, 1], "gutter": 9, "gap": 8,
+                    "main_size": 13, "side_size": 8, "main_leading": .55,
+                    "side_leading": .45, "bottom_cols": 3, "max_stretch": .3}
+        self.assertIsNone(app.estimate_page_count([{"T": 10, "hb": 1, "rs": []}], geometry, settings))
+        settings["main_size_pt"] = 0
+        self.assertIsNone(app.estimate_page_count([{}], geometry, settings))
+
+    @unittest.skipUnless(shutil.which("typst"), "Typst szükséges")
+    def test_estimates_track_real_pagination_within_two_pages(self):
+        root = Path(__file__).resolve().parents[1]
+        main_words = ((root / "samples/main.txt").read_text(encoding="utf-8").split() * 30)[:2200]
+        comments = ((root / "samples/rashi.txt").read_text(encoding="utf-8").split() * 30)[:3600]
+        page = {
+            "main": [{"text": word, "glue": False} for word in main_words],
+            "notes": [], "unit_notes": [], "variants": [],
+            "commentary": {"rashi": [
+                {"anchor_w": i * len(main_words) // 60, "number": "",
+                 "words": [(word, False) for word in comments[i * 60:(i + 1) * 60]]}
+                for i in range(60)]},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for name in ("lib.typ", "measure.typ"):
+                shutil.copy(root / name, work / name)
+            out = work / "out"
+            out.mkdir()
+            for position in ("bottom", "left"):
+                slots = {"right": "", "left": "", "bottom": ""}
+                slots[position] = "rashi"
+                cfg = {"rashi": {"label": "Rashi"}, "layout": {
+                    "slots": slots, "enabled": {"right": False, "left": position == "left", "bottom": True},
+                    "main_size_pt": 17, "side_size_pt": 13}}
+                data = build_layout(page, cfg, out)
+
+                def measure(main_size, side_size):
+                    data["geometry"]["main_size"] = main_size
+                    data["geometry"]["side_size"] = side_size
+                    (out / "layout.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                    result = subprocess.run(
+                        ["typst", "query", "measure.typ", "<pages>", "--field", "value", "--one",
+                         "--font-path", str(root / "fonts")],
+                        cwd=work, capture_output=True, text=True, check=True)
+                    return json.loads(result.stdout)
+
+                baseline = measure(17, 13)
+                geometry = data["geometry"].copy()
+                for main_size, side_size in ((16, 13), (18, 13), (17, 12), (17, 14), (20, 15)):
+                    with self.subTest(position=position, main=main_size, side=side_size):
+                        settings = app.initial_settings(cfg)
+                        settings.update(main_size_pt=main_size, side_size_pt=side_size)
+                        estimate = app.estimate_page_count(baseline, geometry, settings)
+                        actual = len(measure(main_size, side_size))
+                        self.assertLessEqual(abs(estimate - actual), 2)
 
 
 class PreviewErrorTests(unittest.IsolatedAsyncioTestCase):

@@ -98,6 +98,10 @@ befolyásoló változtatások azonnal láthatók a „HTML · Preview” fülön
 elrendezés közelítése, nem a PDF pontos mása. Az oldalhatárokat a felület
 automatikusan újraszámolja, a HTML-oldalak között az „Előző oldal” és
 „Következő oldal” gombokkal lehet lapozni. A hosszabb szövegek tördelése időigényes.
+Betűméret-változtatáskor a legutóbbi tördelés mérései alapján azonnal becsült
+oldalszám jelenik meg; ezt az új tördelés tényleges oldalszáma váltja fel.
+A becslés nem garantált pontosságú. Első tördelés előtt, illetve más forrás,
+betűtípus vagy oldalgeometria választásakor az új mérésig nem áll rendelkezésre.
 A szaggatott keretű helyek között a kommentár címét egérrel át lehet húzni;
 foglalt cél esetén a két kommentár helyet cserél. A hasábbeállítások is
 frissülnek. A főszöveg vagy egy kommentár fölé mutatva megjelenő +/− gombokkal
@@ -324,6 +328,7 @@ Oldalanként egy elem:
 { "a": 0, "b": 48,                 // a főszöveg [a, b) szavai kerülnek az oldalra
   "mode": "3|flow|none|tail",
   "T": 215.0,                      // a felső zóna magassága (pt)
+  "main_h": 210.0, "side_h": 215.0, // mért tartalmi magasságok az oldalszámbecsléshez (pt)
   "extra": 1.8,                    // pluszsortávolság a főszövegben (pt), hogy T-t kitöltse
   "top": [{"k":"R","f":0,"t":58}, {"k":"L","f":0,"t":33}],   // oldalsó hasábok: atomtartományok
   "rs":  [{"k":"R","f":58,"t":97}],  // alsó sáv: atomtartományok (összefűzve)

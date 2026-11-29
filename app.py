@@ -5,6 +5,7 @@ import asyncio
 import copy
 import html
 import json
+import math
 import os
 import re
 import subprocess
@@ -245,6 +246,7 @@ preview_layout = {}
 saved_preview_page = (config.get("ui") or {}).get("preview_page", 0)
 preview_page_index = saved_preview_page if isinstance(saved_preview_page, int) and saved_preview_page >= 0 else 0
 preview_status_label = None
+page_count_label = None
 pipeline_lock = asyncio.Lock()
 preview_revision = 0
 preview_debounce_task = None
@@ -255,6 +257,8 @@ preview_tab = saved_preview_tab if saved_preview_tab in ("html", "pdf") else "ht
 restore_preview_page = True
 preview_slots = {}
 preview_sources = {}
+preview_options = {}
+preview_sample_mode = None
 updating_slots = False
 
 
@@ -649,6 +653,7 @@ def refresh_slot_options() -> None:
 
 def load_preview_pages(*, startup: bool = False) -> bool:
     global preview_pages, preview_layout, preview_page_index, preview_slots, preview_sources
+    global preview_options, preview_sample_mode
     pages_path = output_dir() / "pages.json"
     layout_path = output_dir() / "layout.json"
     try:
@@ -673,6 +678,8 @@ def load_preview_pages(*, startup: bool = False) -> bool:
         preview_page_index = min(preview_page_index, max(len(preview_pages) - 1, 0))
         preview_slots = copy.deepcopy(slot_values)
         preview_sources = copy.deepcopy(sources)
+        preview_options = copy.deepcopy(settings["options"])
+        preview_sample_mode = sample_mode
         return True
     except FileNotFoundError:
         preview_pages = []
@@ -685,6 +692,65 @@ def load_preview_pages(*, startup: bool = False) -> bool:
         preview_layout = {}
         preview_page_index = 0
     return False
+
+
+def estimate_page_count(pages: list, geometry: dict, current: dict) -> Optional[int]:
+    """Estimate font-size changes from the last measured page heights."""
+    keys = ("page_w", "page_h", "margin_x", "margin_top", "margin_bottom", "ratio",
+            "gutter", "gap", "main_size", "side_size", "main_leading", "side_leading",
+            "bottom_cols", "max_stretch")
+    if not pages or not all(key in geometry for key in keys):
+        return None
+    fixed = {
+        "page_w": current["page_width"], "page_h": current["page_height"],
+        "margin_x": current["margin_x"], "margin_top": current["margin_top"],
+        "margin_bottom": current["margin_bottom"],
+        "ratio": [current["ratio_right"], current["ratio_main"], current["ratio_left"]],
+        "gutter": current["gutter_pt"], "gap": current["gap_pt"],
+        "main_leading": current["main_leading_em"], "side_leading": current["side_leading_em"],
+        "bottom_cols": current["bottom_cols"], "max_stretch": current["max_stretch"],
+    }
+    if any(geometry[key] != value for key, value in fixed.items()):
+        return None
+    sizes = (geometry["main_size"], geometry["side_size"],
+             current["main_size_pt"], current["side_size_pt"])
+    height = (geometry["page_h"] - geometry["margin_top"] - geometry["margin_bottom"]) * 72 / 2.54 - 3
+    if any(not isinstance(size, (int, float)) or size <= 0 for size in sizes) or height <= 0:
+        return None
+    main_scale = (sizes[2] / sizes[0]) ** 2
+    side_scale = (sizes[3] / sizes[1]) ** 2
+    used = 0.0
+    waste = 0.0
+    for i, page in enumerate(pages):
+        if not all(key in page for key in ("T", "hb", "rs", "main_h", "side_h")):
+            return None
+        top = page["T"]
+        main_height, side_height = page["main_h"], page["side_h"]
+        scaled_top = max(0, top + max(main_height * main_scale, side_height * side_scale)
+                         - max(main_height, side_height))
+        gap = geometry["gap"] if page["rs"] and page["mode"] != "tail" else 0
+        used += scaled_top + page["hb"] * side_scale + gap
+        if i < len(pages) - 1:
+            waste += max(0, height - top - page["hb"] - gap)
+    return max(1, math.ceil((used + waste) / height - 1e-9))
+
+
+def update_page_count(*, pending: bool) -> None:
+    if page_count_label is None:
+        return
+    if not pending and preview_pages:
+        page_count_label.text = f"Legutóbbi tördelés: {len(preview_pages)} oldal"
+        return
+    compatible = (slot_values == preview_slots and sources == preview_sources
+                  and settings["enabled"] == preview_layout.get("enabled")
+                  and settings["fonts"] == preview_layout.get("fonts")
+                  and (sources.get("main", {}).get("font") or settings["main_font"])
+                  == preview_layout.get("main_font")
+                  and settings["options"] == preview_options and sample_mode == preview_sample_mode
+                  and not settings["tablet_mode"])
+    count = estimate_page_count(preview_pages, preview_layout.get("geometry", {}), settings) if compatible else None
+    page_count_label.text = (f"Becsült oldalszám: kb. {count} oldal" if count is not None
+                             else "Becsült oldalszám: a tördelés után lesz elérhető")
 
 
 def page_preview_content(index: int) -> dict:
@@ -1024,6 +1090,7 @@ async def reflow_preview(revision: int) -> None:
         restore_preview_page = False
         if preview_tab == "html":
             render_preview()
+        update_page_count(pending=False)
         preview_status_label.text = (
             f"Előnézet frissült ({len(preview_pages)} oldal); PDF-hez indítsd el a generálást."
         )
@@ -1053,7 +1120,11 @@ def schedule_preview_reflow(*, save: bool = True) -> None:
     preview_revision += 1
     if preview_debounce_task and not preview_debounce_task.done():
         preview_debounce_task.cancel()
-    preview_status_label.text = "A HTML azonnal frissült; az oldalbeosztás újraszámítása folyamatban. A PDF korábbi lehet."
+    update_page_count(pending=True)
+    preview_status_label.text = (
+        "A HTML azonnal frissült; az oldalbeosztás újraszámítása folyamatban. "
+        "A lapozó és a PDF még a korábbi tördelést mutathatja."
+    )
     previous_page_button.set_enabled(False)
     next_page_button.set_enabled(False)
     if save and download_button is not None:
@@ -1795,6 +1866,7 @@ async def save_and_build() -> None:
                     loaded = load_preview_pages()
                     preview_page_index = 0
                     render_preview()
+                    update_page_count(pending=not loaded)
                     status_label.text = f"Elkészült: out/page.pdf · konfiguráció: {CONFIG_PATH.name}"
                     preview_status_label.text = ("Az előnézet és a PDF naprakész." if loaded else
                                                  "A PDF elkészült, de az előnézeti adatok nem olvashatók.")
@@ -2052,6 +2124,7 @@ with ui.column().classes("w-full max-w-[1500px] mx-auto p-4 md:p-8 gap-5"):
                         icon="chevron_left",
                         on_click=lambda: change_preview_page(1),
                     ).props("outline")
+                page_count_label = ui.label().classes("text-sm font-semibold text-stone-700")
                 preview_status_label = ui.label(
                     "Az oldalbeosztás a legutóbbi tördelésből származik."
                 ).classes("text-xs text-stone-500")
@@ -2080,6 +2153,7 @@ def save_config_action() -> None:
 
 
 load_preview_pages(startup=True)
+update_page_count(pending=not bool(preview_pages))
 render_stack_tabs()
 refresh_sources()
 if "EDITOR_OUTPUT" not in globals():

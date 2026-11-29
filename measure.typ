@@ -150,10 +150,28 @@
   lo
 }
 
-#let spec(a, b, mode, T, extra, top, rs, bs, slack, cur) = (
-  a: a, b: b, mode: mode, T: T / 1pt, extra: extra / 1pt, top: top, rs: rs,
-  ns: bs.ns, hb: bs.hb / 1pt, slack: slack / 1pt, cur: advance(cur, top, rs),
-)
+#let spec(a, b, mode, T, extra, top, rs, bs, slack, cur) = {
+  let mh = if a == b { 0pt } else if mode == "tablet-main" {
+    tablet-main-h(a, b)
+  } else { main-h(mode, a, b, extra) }
+  let sh = 0pt
+  for (i, e) in top.enumerate() {
+    if e.t > e.f {
+      let atoms = atoms-of(e.k)
+      let cont = e.t < atoms.len() and not atoms.at(e.t).f
+      let w = if mode == "tablet-comment" { Wbody }
+        else if mode == "single" or mode == "side-tail-single" {
+          if cfg.enabled.right { w-right } else { w-left }
+        } else if i == 0 { w-right } else { w-left }
+      sh = calc.max(sh, hgt(w, col-body(S.at(e.k).label, atoms.slice(e.f, e.t), cont)))
+    }
+  }
+  (
+    a: a, b: b, mode: mode, T: T / 1pt, extra: extra / 1pt, top: top, rs: rs,
+    ns: bs.ns, hb: bs.hb / 1pt, slack: slack / 1pt, cur: advance(cur, top, rs),
+    main_h: mh / 1pt, side_h: sh / 1pt,
+  )
+}
 
 #let plan-tail(cur) = {
   if not cfg.enabled.bottom {
