@@ -192,7 +192,15 @@ Betűtípusok: a főszöveghez külön választható a Taamey Ashkenaz, Taamey F
 CLM, Frank Ruehl CLM vagy SBL Hebrew. A választás nem változtatja meg a
 kommentárok betűtípusát. Üres választásnál a korábbi közös betűcsaládlista
 érvényes. A kiválasztott fontnak telepítve kell lennie, vagy a projekt `fonts/`
-mappájába kell kerülnie. A Typst CLI ellenőrzi az elérhetőségét; a csak Python
+mappájába kell kerülnie. A repó tartalmazza a Taamey Frank CLM, Frank Ruehl CLM,
+SBL Hebrew, Frank Ruhl Libre, David Libre, Noto Serif Hebrew és Noto Sans Hebrew
+fontokat, így a szerveren a `git pull` után külön telepítés nélkül használhatók.
+A Taamey Ashkenaz nem része a repónak, azt szükség esetén külön kell telepíteni.
+Az SBL Hebrew licence ingyenes használatot nem kereskedelmi célra enged;
+kereskedelmi használathoz külön licenc szükséges. A licencek és szerzői jogi
+információk a `fonts/` almappáiban, illetve a fontfájlokban találhatók.
+A HTML-előnézet ezzel szemben a böngésző eszközén elérhető fontokat használja.
+A Typst CLI ellenőrzi az elérhetőségét; a csak Python
 Typst-csomagot használó futtatásnál ez nem ellenőrizhető, ezért figyelmeztetés
 jelenik meg a naplóban. **A mérés és a renderelés ugyanazt a betűkészletet látja,
 ezért az oldalbeosztás betűfüggő.**
