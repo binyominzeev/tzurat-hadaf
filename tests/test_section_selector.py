@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import app
+from parashot import PARASHOT
 
 
 class TextIndexTests(unittest.TestCase):
@@ -159,6 +160,17 @@ class SharedTorahRangeTests(unittest.TestCase):
                                          "sectionNames": ["Chapter", "Verse"]}, False)):
             with self.assertRaisesRegex(ValueError, "nem a\\(z\\) Genesis"):
                 app.fetch_shared_torah_sources(reordered)
+
+    def test_weekly_portions_are_local_complete_and_usable_as_ranges(self):
+        self.assertEqual(set(PARASHOT), app.TORAH_BOOKS)
+        self.assertEqual(sum(map(len, PARASHOT.values())), 54)
+        self.assertIn(("Vayeshev", "37:1", "40:23"), PARASHOT["Genesis"])
+        self.assertIn(("Vayeilech", "31:1", "31:30"), PARASHOT["Deuteronomy"])
+        shape = {"names": ["Chapter", "Verse"], "talmud": False, "counts": [176] * 50}
+        for book, portions in PARASHOT.items():
+            for name, start, end in portions:
+                with self.subTest(book=book, name=name):
+                    app.validate_section_range(start, end, shape)
 
 
 if __name__ == "__main__":

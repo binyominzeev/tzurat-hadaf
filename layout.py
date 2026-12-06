@@ -22,7 +22,43 @@ DEFAULTS = {
     "main_font": None,
     "tablet_mode": False,
     "tablet_commentary": None,
+    "header_text": "",
+    "header_chapters": "none",
 }
+
+HEADER_HEIGHT_CM = 0.8
+
+
+def hebrew_number(number):
+    letters = ""
+    for value, letter in ((400, "ת"), (300, "ש"), (200, "ר"), (100, "ק"),
+                          (90, "צ"), (80, "פ"), (70, "ע"), (60, "ס"),
+                          (50, "נ"), (40, "מ"), (30, "ל"), (20, "כ"),
+                          (10, "י"), (9, "ט"), (8, "ח"), (7, "ז"),
+                          (6, "ו"), (5, "ה"), (4, "ד"), (3, "ג"),
+                          (2, "ב"), (1, "א")):
+        if value == 10 and number in (15, 16):
+            continue
+        while number >= value:
+            letters += letter
+            number -= value
+    return letters + "׳" if len(letters) == 1 else letters[:-1] + "״" + letters[-1:]
+
+
+def page_header(page, layout):
+    text = layout["header_text"].strip()
+    style = layout["header_chapters"]
+    main = layout["main"]
+    chapters = {word["c"] for word in main[page["a"]:page["b"]] if word.get("c")}
+    for segment in page.get("top", []) + page.get("rs", []):
+        for item in layout["streams"][segment["k"]]["atoms"][segment["f"]:segment["t"]]:
+            anchor = item["a"]
+            if 0 <= anchor < len(main) and main[anchor].get("c"):
+                chapters.add(main[anchor]["c"])
+    if style != "none" and chapters:
+        labels = [hebrew_number(n) if style == "hebrew" else str(n) for n in sorted(chapters)]
+        text = " · ".join(filter(None, (text, ", ".join(labels))))
+    return text
 
 
 def atom(t, a, f, m="", b=False, s=""):
@@ -131,12 +167,18 @@ def build_layout(page, cfg, out):
         for n, note in enumerate(page["notes"], 1):
             marks.setdefault(note["anchor_w"][0], []).append(str(n))
     main = [{"t": w["text"], "glue": w["glue"], "k": ",".join(marks.get(i, [])),
-             "v": w.get("verse", "")}
+             "v": w.get("verse", ""), "c": w.get("chapter")}
             for i, w in enumerate(page["main"])]
+    if L["header_chapters"] not in ("none", "arabic", "hebrew"):
+        raise ValueError("Érvénytelen fejléc-fejezetszámozás.")
+    if not isinstance(L["header_text"], str):
+        raise ValueError("A fejléc szövege nem szöveg.")
     P = L["page"]
     geometry = {
         "page_w": P["width_cm"], "page_h": P["height_cm"], "margin_x": P["margin_x_cm"],
-        "margin_top": P["margin_top_cm"], "margin_bottom": P["margin_bottom_cm"],
+        "margin_top": P["margin_top_cm"] + (
+            HEADER_HEIGHT_CM if L["header_text"].strip() or L["header_chapters"] != "none" else 0),
+        "margin_bottom": P["margin_bottom_cm"],
         "ratio": L["ratio"], "gutter": L["gutter_pt"], "gap": L["gap_pt"],
         "main_size": L["main_size_pt"], "main_leading": L["main_leading_em"],
         "side_size": L["side_size_pt"], "side_leading": L["side_leading_em"],
@@ -146,6 +188,7 @@ def build_layout(page, cfg, out):
                     [(role, cfg[role]) for role in ("main", "abudraham", "rashi", "vitry")
                      if role in cfg] + list(additional.items()) if source.get("font")}
     data = {"geometry": geometry, "fonts": L["fonts"],
+            "header_text": L["header_text"], "header_chapters": L["header_chapters"],
             "main_font": source_fonts.get("main", L["main_font"]), "source_fonts": source_fonts,
             "bottom_streams": bottom_streams,
             "labels": labels, "main": main, "streams": streams,
@@ -220,11 +263,13 @@ def main():
                           + list((cfg.get("additional_commentaries") or {}).values()))
     for font in sorted(selected_fonts - {None, ""}):
         check_main_font(font)
-    build_layout(page, cfg, out)
+    layout = build_layout(page, cfg, out)
 
     t0 = time.time()
     print("==> Mérés és oldalbeosztás (ez eltarthat egy ideig)…")
     pages = typst_query("measure.typ", "<pages>", output)
+    for page in pages:
+        page["header"] = page_header(page, layout)
     (out / "pages.json").write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"    {len(pages)} oldal, {time.time() - t0:.0f} mp")
     for i, p in enumerate(pages, 1):

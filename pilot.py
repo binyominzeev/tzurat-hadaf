@@ -175,6 +175,8 @@ def verse_page(main_data, sources, unit, divine):
         if words:
             anchors[(chapter, verse)] = len(main)
             words[0]["verse"] = str(verse)
+            for word in words:
+                word["chapter"] = chapter
             main.extend(words)
     if not main:
         raise ValueError(f"Üres főszöveg: {main_data['ref']}")

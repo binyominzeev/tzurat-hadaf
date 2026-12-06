@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from layout import build_layout, check_main_font
+from layout import build_layout, check_main_font, hebrew_number, page_header
 from pilot import clean, marked_words, tokens, verse_page, verse_sections
 
 
@@ -87,8 +87,24 @@ class VerseCommentaryTests(unittest.TestCase):
                          [(1, 30), (1, 31), (2, 1), (2, 2)])
         single = source("Rashi on Genesis", ["2", "2"], ["2", "2"], ["<b>ד</b> ביאור"])
         page = verse_page(main, {"rashi": (single, {})}, "test", None)
+        self.assertEqual([word["chapter"] for word in page["main"]], [1, 1, 2, 2])
         self.assertEqual(page["commentary"]["rashi"][0]["anchor_w"], 3)
         self.assertEqual(page["commentary"]["rashi"][0]["number"], "2")
+
+    def test_page_header_uses_all_visible_chapters_including_commentary_continuations(self):
+        layout = {
+            "header_text": "My heading", "header_chapters": "arabic",
+            "main": [{"c": 37}, {"c": 37}, {"c": 38}, {"c": 38}],
+            "streams": {"L": {"atoms": [{"a": 0}, {"a": 2}]}},
+        }
+        page = {"a": 1, "b": 3, "top": [], "rs": []}
+        self.assertEqual(page_header(page, layout), "My heading · 37, 38")
+        page = {"a": 4, "b": 4, "top": [{"k": "L", "f": 0, "t": 2}], "rs": []}
+        layout["header_chapters"] = "hebrew"
+        self.assertEqual(page_header(page, layout), "My heading · ל״ז, ל״ח")
+        layout["header_chapters"] = "none"
+        self.assertEqual(page_header(page, layout), "My heading")
+        self.assertEqual([hebrew_number(n) for n in (1, 15, 16, 150)], ["א׳", "ט״ו", "ט״ז", "ק״נ"])
 
     def test_entire_book_starts_at_first_chapter_and_verse(self):
         data = source("Genesis", [], [], [["א", "ב"], ["ג"]])
@@ -112,6 +128,42 @@ class VerseCommentaryTests(unittest.TestCase):
 
 
 class PaginationTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("typst") and shutil.which("pdftotext"),
+                         "Typst és pdftotext szükséges")
+    def test_header_is_rendered_from_paginated_chapters(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for name in ("lib.typ", "measure.typ", "render.typ"):
+                shutil.copy(root / name, work / name)
+            out = work / "out"
+            out.mkdir()
+            main = source("Genesis", ["37", "36"], ["38", "1"], [["א"], ["ב"]])
+            page = verse_page(main, {}, "test", None)
+            page["main"][0]["text"] = "first"
+            page["main"][1]["text"] = "second"
+            heading = "Custom heading " + "longtext " * 12 + "LastWord"
+            cfg = {"layout": {"header_text": heading, "header_chapters": "arabic",
+                              "enabled": {"right": False, "left": False, "bottom": False}}}
+            data = build_layout(page, cfg, out)
+            result = subprocess.run(
+                ["typst", "query", "measure.typ", "<pages>", "--field", "value", "--one"],
+                cwd=work, capture_output=True, text=True, check=True)
+            pages = json.loads(result.stdout)
+            for item in pages:
+                item["header"] = page_header(item, data)
+            self.assertEqual(pages[0]["header"], heading + " · 37, 38")
+            (out / "pages.json").write_text(json.dumps(pages), encoding="utf-8")
+            subprocess.run(["typst", "compile", "render.typ", "out/page.pdf"], cwd=work,
+                           capture_output=True, text=True, check=True)
+            text = subprocess.run(["pdftotext", "out/page.pdf", "-"], cwd=work,
+                                  capture_output=True, text=True, check=True).stdout
+            self.assertIn("Custom heading", text)
+            self.assertIn("LastWord", text)
+            self.assertIn("37, 38", text)
+            self.assertIn("first", text)
+            self.assertIn("second", text)
+
     @unittest.skipUnless(shutil.which("typst") and shutil.which("pdftotext"),
                          "Typst és pdftotext szükséges")
     def test_disabled_bands_and_side_overflow_preserve_text(self):

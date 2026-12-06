@@ -196,9 +196,21 @@ ha az index sem tölthető be, a műválasztást törölve közvetlen Sefaria UR
 
 A „Közös tórai szakasz” gombbal a főszöveg és az aktuális készlet összes
 kommentárja egyszerre állítható ugyanarra a kezdő és záró versre. A választó
-a már kiválasztott tórai könyvön belül működik. Alkalmazás előtt ellenőrzi és
+a már kiválasztott tórai könyvön belül működik: kézzel vagy az egyes
+hetiszakaszok listájából választható tartomány. Az 54 önálló hetiszakasz
+határai a Sefaria tórai indexei alapján helyben szerepelnek; összevont
+hetiszakaszhoz a kezdő és záró pont kézzel állítható. Alkalmazás előtt ellenőrzi és
 lekéri az összes forrást; hiba esetén egyiket sem módosítja. Ha valamelyik
 kommentárhoz nincs szöveg a kiválasztott versekben, ezt külön jelzi.
+
+Az „Oldal és tipográfia” részben egyéni fejlécszöveg és automatikus
+fejezetszámozás állítható be, arab számokkal vagy héber betűkkel. Az egyes
+oldalak a rajtuk szereplő főszöveg és versenkénti kommentárok fejezeteit
+mutatják; a csak kommentárt tartalmazó folytatások is az eredeti vershez
+kapcsolódnak. Nem versenként strukturált főszövegnél csak az egyéni szöveg
+jelenik meg. A fejléc számára a program külön helyet hagy a felső margó alatt.
+A konfigurációban ezek a `layout.header_text` és `layout.header_chapters`
+mezők (`none`, `arabic`, `hebrew`).
 
 Betűtípusok: a főszöveghez külön választható a Taamey Ashkenaz, Taamey Frank
 CLM, Frank Ruehl CLM vagy SBL Hebrew. A választás nem változtatja meg a

@@ -11,6 +11,14 @@ from layout import build_layout
 
 
 class PreviewConfigurationTests(unittest.TestCase):
+    def test_header_settings_are_saved(self):
+        settings = app.initial_settings({"layout": {"header_text": "Saját cím",
+                                                   "header_chapters": "hebrew"}})
+        with patch.object(app, "settings", settings):
+            result = app.make_config()
+        self.assertEqual(result["layout"]["header_text"], "Saját cím")
+        self.assertEqual(result["layout"]["header_chapters"], "hebrew")
+
     def test_band_settings_are_saved_with_stack_without_removing_sources(self):
         settings = app.initial_settings({"layout": {"enabled": {"right": False, "left": False}}})
         slots = {"right": "", "left": "", "bottom": "rashi"}

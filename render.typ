@@ -7,6 +7,18 @@
 #set page(
   width: G.page_w * 1cm, height: G.page_h * 1cm,
   margin: (x: G.margin_x * 1cm, top: G.margin_top * 1cm, bottom: G.margin_bottom * 1cm),
+  header: context {
+    let index = counter(page).get().first() - 1
+    let heading = pages.at(index).at("header", default: "")
+    if heading != "" {
+      layout(size => {
+        let content = block(width: size.width, align(center, text(size: 10pt, heading)))
+        let factor = calc.min(1.0, 0.7cm / measure(content).height)
+        block(width: 100%, height: 0.7cm,
+          scale(x: factor * 100%, y: factor * 100%, origin: top + center, content))
+      })
+    }
+  },
   footer: context align(center, text(size: 9pt, fill: rgb("#666"), counter(page).display())),
 )
 

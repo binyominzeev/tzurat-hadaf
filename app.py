@@ -25,6 +25,8 @@ import yaml
 from nicegui import app, run, ui
 
 from pilot import clean, fetch, fetch_data, fetch_verse_commentary, flatten
+from layout import HEADER_HEIGHT_CM, page_header
+from parashot import PARASHOT
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = globals().get("EDITOR_CONFIG_PATH", ROOT / "config.ui.yaml")
@@ -64,6 +66,8 @@ LAYOUT_DEFAULTS = {
     "main_font": None,
     "tablet_mode": False,
     "tablet_commentary": None,
+    "header_text": "",
+    "header_chapters": "none",
     "slots": {"right": "abudraham", "left": "rashi", "bottom": "vitry"},
     "enabled": {"right": True, "left": True, "bottom": True},
 }
@@ -665,7 +669,9 @@ def load_preview_pages(*, startup: bool = False) -> bool:
                             for key, source in sources.items()}
         if (layout.get("source_config") != expected_sources or layout.get("slots") != slot_values
                 or layout.get("enabled", LAYOUT_DEFAULTS["enabled"]) != settings["enabled"]
-                or bool(layout.get("tablet_mode")) != settings["tablet_mode"]):
+                or bool(layout.get("tablet_mode")) != settings["tablet_mode"]
+                or layout.get("header_text", "") != settings["header_text"]
+                or layout.get("header_chapters", "none") != settings["header_chapters"]):
             if startup:
                 print("A korábbi előnézet eltér a beállításoktól; az oldalbeosztás újraszámolódik.")
                 preview_pages = []
@@ -703,7 +709,9 @@ def estimate_page_count(pages: list, geometry: dict, current: dict) -> Optional[
         return None
     fixed = {
         "page_w": current["page_width"], "page_h": current["page_height"],
-        "margin_x": current["margin_x"], "margin_top": current["margin_top"],
+        "margin_x": current["margin_x"],
+        "margin_top": current["margin_top"] + (
+            HEADER_HEIGHT_CM if current["header_text"].strip() or current["header_chapters"] != "none" else 0),
         "margin_bottom": current["margin_bottom"],
         "ratio": [current["ratio_right"], current["ratio_main"], current["ratio_left"]],
         "gutter": current["gutter_pt"], "gap": current["gap_pt"],
@@ -962,7 +970,8 @@ def render_preview() -> None:
     ratio = " ".join(f'{max(float(settings[f"ratio_{slot}"]), 0.1):g}fr' for slot in active_columns)
     column_html = "".join(main_column if slot == "main" else columns[slot] for slot in active_columns)
     padding_x = float(settings["margin_x"]) / page_w * 100
-    padding_top = float(settings["margin_top"]) / page_w * 100
+    header_enabled = bool(settings["header_text"].strip() or settings["header_chapters"] != "none")
+    padding_top = (float(settings["margin_top"]) + (HEADER_HEIGHT_CM if header_enabled else 0)) / page_w * 100
     padding_bottom = float(settings["margin_bottom"]) / page_w * 100
     font_family = html.escape(", ".join(f'"{name}"' for name in settings["fonts"]), quote=True)
     if has_pages:
@@ -975,6 +984,14 @@ def render_preview() -> None:
         top_style = ""
         bottom_style = "height:24%"
     gap = 3.52778 * float(settings["gap_pt"]) / page_w
+    header = settings["header_text"].strip()
+    if has_pages:
+        header = page_header(preview_pages[page_index], {
+            **preview_layout, "header_text": settings["header_text"],
+            "header_chapters": settings["header_chapters"],
+        })
+    header_html = (f'<div class="preview-header" dir="auto" style="top:{float(settings["margin_top"]) / page_w * 100:g}cqw">'
+                   f'{html.escape(header)}</div>') if header_enabled else ""
     bottom_section = ""
     if settings["enabled"]["bottom"] and (not has_pages or preview_pages[page_index].get("rs")):
         bottom_section = f"""
@@ -989,6 +1006,7 @@ def render_preview() -> None:
       padding-left:{padding_x:g}%;padding-right:{padding_x:g}%;
       padding-top:{padding_top:g}%;padding-bottom:{padding_bottom:g}%;
       font-family:{font_family},serif">
+      {header_html}
       <div class="preview-columns" style="grid-template-columns:{ratio};gap:{gutter:g}cqw;{top_style}">
         {column_html}
       </div>
@@ -1328,9 +1346,22 @@ def edit_shared_torah_range() -> None:
             from_button = ui.button(f"Kezdet: {start or 'nincs'}").props("outline")
             to_button = ui.button(f"Vég: {end or 'nincs'}").props("outline")
         values = {"start": start, "end": end}
+        portions = PARASHOT[ref]
+
+        def select_portion(event) -> None:
+            if event.value is not None:
+                _, values["start"], values["end"] = portions[event.value]
+                from_button.text = f"Kezdet: {values['start']}"
+                to_button.text = f"Vég: {values['end']}"
+
+        portion_select = ui.select(
+            {i: f"{name} · {first}–{last}" for i, (name, first, last) in enumerate(portions)},
+            label="Hetiszakasz", on_change=select_portion,
+        ).classes("w-full").props("clearable")
 
         def choose(which: str) -> None:
             def select(value: str) -> None:
+                portion_select.value = None
                 values[which] = value
                 button = from_button if which == "start" else to_button
                 button.text = f"{'Kezdet' if which == 'start' else 'Vég'}: {value}"
@@ -1746,6 +1777,12 @@ def set_main_font(value) -> None:
     schedule_preview_reflow()
 
 
+def set_header(key: str, value) -> None:
+    settings[key] = value or ("" if key == "header_text" else "none")
+    render_preview()
+    schedule_preview_reflow()
+
+
 def set_source_font(key: str, value: Optional[str]) -> None:
     if value:
         sources[key]["font"] = value
@@ -1898,10 +1935,12 @@ ui.add_head_html(
     <style>
       body { background: #f4f1ed; }
       .preview-sheet-wrap { width:100%; max-width:640px; }
-      .preview-paper { background: #fffdf8; color: #25211e; border: 1px solid #d6cec4;
+      .preview-paper { position:relative; background: #fffdf8; color: #25211e; border: 1px solid #d6cec4;
         box-shadow: 0 12px 30px #4433221a; display:flex; flex-direction:column;
         width:100%; max-width:640px; box-sizing:border-box; container-type:size;
         overflow:hidden; font-family:serif; }
+      .preview-header { position:absolute; left:5%; width:90%; height:3.8cqw;
+        overflow:hidden; text-align:center; font-size:1.7cqw; line-height:1.05; }
       .preview-columns { direction:rtl; display:grid; flex:1; min-height:0; overflow:hidden; }
       .preview-column, .preview-main { min-width:0; overflow:hidden; line-height:1.55; }
       .preview-column, .preview-main, .preview-bottom { position:relative; }
@@ -1984,6 +2023,15 @@ with ui.column().classes("w-full max-w-[1500px] mx-auto p-4 md:p-8 gap-5"):
 
             with ui.card().classes("w-full"):
                 ui.label("Oldal és tipográfia").classes("text-xl font-bold")
+                ui.input("Fejléc szövege", value=settings["header_text"]).classes("w-full").props(
+                    "maxlength=120"
+                ).on_value_change(lambda event: set_header("header_text", event.value))
+                ui.select(
+                    {"none": "Nincs", "arabic": "Számokkal", "hebrew": "Héber betűkkel"},
+                    label="Fejezetek a fejlécben", value=settings["header_chapters"],
+                ).classes("w-full").on_value_change(
+                    lambda event: set_header("header_chapters", event.value)
+                )
                 preset_control = ui.select(
                     {
                         "print": "Nyomtatási nézet",
