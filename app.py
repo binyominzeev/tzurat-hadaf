@@ -422,6 +422,13 @@ def validate_section_range(start: str, end: str, shape: dict) -> None:
 
 
 TORAH_BOOKS = {"Genesis", "Exodus", "Leviticus", "Numbers", "Deuteronomy"}
+TORAH_BOOK_LABELS = {
+    "Genesis": "Bereshit · Genesis",
+    "Exodus": "Shemot · Exodus",
+    "Leviticus": "Vayikra · Leviticus",
+    "Numbers": "Bamidbar · Numbers",
+    "Deuteronomy": "Devarim · Deuteronomy",
+}
 
 
 def source_ref(source: dict) -> str:
@@ -429,7 +436,9 @@ def source_ref(source: dict) -> str:
     return re.split(r"\.(?=\d)", path, maxsplit=1)[0].replace("_", " ")
 
 
-def shared_torah_sources(current: dict, start: str, end: str, shape: dict) -> dict:
+def shared_torah_sources(
+    current: dict, start: str, end: str, shape: dict, target_book: Optional[str] = None,
+) -> dict:
     if not start or not end:
         raise ValueError("Válaszd ki a kezdő és a záró verset is.")
     if shape["names"] != ["Chapter", "Verse"] or shape["talmud"]:
@@ -442,16 +451,33 @@ def shared_torah_sources(current: dict, start: str, end: str, shape: dict) -> di
     base = source_ref(current["main"])
     if base not in TORAH_BOOKS:
         raise ValueError("A közös szakaszválasztó csak a Tóra öt könyvéhez használható.")
+    target_book = target_book or base
+    if target_book not in TORAH_BOOKS:
+        raise ValueError("A kiválasztott könyv nem a Tóra öt könyvének egyike.")
     updated = copy.deepcopy(current)
     for key, source in updated.items():
         ref = source_ref(source)
-        if key != "main" and not (ref.endswith(" on " + base) or ref.endswith(", " + base)):
+        if key == "main":
+            target_ref = target_book
+        elif ref.endswith(" on " + base):
+            target_ref = ref[: -len(base)] + target_book
+        elif ref.endswith(", " + base):
+            target_ref = ref[: -len(base)] + target_book
+        else:
             raise ValueError(f"A(z) {source.get('label', ref)} nem a(z) {base} könyvhöz tartozik.")
-        source["url"] = build_sefaria_url(ref, start, end)
+        source["url"] = build_sefaria_url(target_ref, start, end)
         source["from"] = start
         source["to"] = end
+        for field in ("title", "section_ref"):
+            value = source.get(field)
+            if value == base:
+                source[field] = target_book
+            elif isinstance(value, str) and (
+                value.endswith(" on " + base) or value.endswith(", " + base)
+            ):
+                source[field] = value[: -len(base)] + target_book
         if not source.get("title"):
-            source["section_ref"] = ref
+            source["section_ref"] = target_ref
     return updated
 
 
@@ -1335,33 +1361,69 @@ def edit_shared_torah_range() -> None:
         ui.notify(f"Nem nyitható meg a közös szakaszválasztó: {error}", type="negative", timeout=7000)
         return
 
-    shape_state = {"shape": None}
+    shape_state = {"shape": None, "book": None, "revision": 0}
     start = main.get("from", "")
     end = main.get("to") or start
     with ui.dialog().props("persistent") as dialog, ui.card().classes("w-[min(90vw,600px)]"):
         ui.label("Közös tórai szakasz").classes("text-xl font-bold")
-        ui.label(f"{ref}: a főszöveg és az összes kommentár ugyanazt a szakaszt kapja.")
+        book_label = ui.label(f"{ref}: a főszöveg és az összes kommentár ugyanazt a szakaszt kapja.")
         status = ui.label("A fejezetek és versek betöltése…").classes("text-xs text-gray-500")
         with ui.row().classes("w-full"):
             from_button = ui.button(f"Kezdet: {start or 'nincs'}").props("outline")
             to_button = ui.button(f"Vég: {end or 'nincs'}").props("outline")
-        values = {"start": start, "end": end}
-        portions = PARASHOT[ref]
+        values = {"book": ref, "start": start, "end": end}
 
-        def select_portion(event) -> None:
-            if event.value is not None:
-                _, values["start"], values["end"] = portions[event.value]
-                from_button.text = f"Kezdet: {values['start']}"
-                to_button.text = f"Vég: {values['end']}"
+        async def load_book_shape(book: str) -> None:
+            shape_state["revision"] += 1
+            revision = shape_state["revision"]
+            shape_state["shape"] = None
+            shape_state["book"] = None
+            from_button.disable()
+            to_button.disable()
+            apply_button.disable()
+            status.text = f"A(z) {TORAH_BOOK_LABELS[book]} fejezeteinek és verseinek betöltése…"
+            try:
+                shape = await run.io_bound(load_section_shape, book, main.get("version", "hebrew"))
+                if shape["names"] != ["Chapter", "Verse"] or shape["talmud"]:
+                    raise ValueError("A főszöveg nem fejezetekre és versekre bontott Tóra.")
+                if revision != shape_state["revision"]:
+                    return
+                shape_state["shape"] = shape
+                shape_state["book"] = book
+                book_label.text = (
+                    f"{TORAH_BOOK_LABELS[book]}: a főszöveg és az összes kommentár ugyanazt "
+                    "a szakaszt kapja."
+                )
+                status.text = "Válaszd ki a kezdő és a záró verset."
+                from_button.enable()
+                to_button.enable()
+                apply_button.enable()
+            except (requests.RequestException, OSError, ValueError, KeyError, TypeError) as error:
+                if revision == shape_state["revision"]:
+                    status.text = f"A szakaszválasztó nem tölthető be: {error}"
 
-        portion_select = ui.select(
-            {i: f"{name} · {first}–{last}" for i, (name, first, last) in enumerate(portions)},
-            label="Hetiszakasz", on_change=select_portion,
-        ).classes("w-full").props("clearable")
+        async def select_portion(book: str, index: int) -> None:
+            name, first, last = PARASHOT[book][index]
+            values.update(book=book, start=first, end=last)
+            from_button.text = f"Kezdet: {first}"
+            to_button.text = f"Vég: {last}"
+            portion_button.text = f"{name} · {TORAH_BOOK_LABELS[book]}"
+            await load_book_shape(book)
+
+        with ui.button("Hetiszakasz választása", icon="expand_more").props("outline") as portion_button:
+            with ui.menu().classes("max-h-[70vh] overflow-y-auto"):
+                for book, portions in PARASHOT.items():
+                    ui.menu_item(TORAH_BOOK_LABELS[book]).props("disable").classes(
+                        "font-bold text-primary"
+                    )
+                    for index, (name, first, last) in enumerate(portions):
+                        ui.menu_item(
+                            f"　{name} · {first}–{last}",
+                            on_click=lambda b=book, i=index: select_portion(b, i),
+                        )
 
         def choose(which: str) -> None:
             def select(value: str) -> None:
-                portion_select.value = None
                 values[which] = value
                 button = from_button if which == "start" else to_button
                 button.text = f"{'Kezdet' if which == 'start' else 'Vég'}: {value}"
@@ -1377,7 +1439,9 @@ def edit_shared_torah_range() -> None:
             cancel_button.disable()
             status.text = "A kiválasztott szakaszok lekérése…"
             try:
-                updated = shared_torah_sources(snapshot, values["start"], values["end"], shape_state["shape"])
+                updated = shared_torah_sources(
+                    snapshot, values["start"], values["end"], shape_state["shape"], shape_state["book"],
+                )
                 new_previews, missing = await run.io_bound(fetch_shared_torah_sources, updated)
                 if active_stack != stack or sources != snapshot:
                     raise ValueError("A források időközben megváltoztak; nyisd meg újra a szakaszválasztót.")
@@ -1408,20 +1472,7 @@ def edit_shared_torah_range() -> None:
             apply_button = ui.button("Alkalmazás minden forrásra", on_click=apply_range)
             apply_button.disable()
 
-        async def load_shape() -> None:
-            try:
-                shape = await run.io_bound(load_section_shape, ref, main.get("version", "hebrew"))
-                if shape["names"] != ["Chapter", "Verse"] or shape["talmud"]:
-                    raise ValueError("A főszöveg nem fejezetekre és versekre bontott Tóra.")
-                shape_state["shape"] = shape
-                status.text = "Válaszd ki a kezdő és a záró verset."
-                from_button.enable()
-                to_button.enable()
-                apply_button.enable()
-            except (requests.RequestException, OSError, ValueError, KeyError, TypeError) as error:
-                status.text = f"A szakaszválasztó nem tölthető be: {error}"
-
-        ui.timer(0.1, load_shape, once=True)
+        ui.timer(0.1, lambda: load_book_shape(ref), once=True)
     dialog.open()
 
 

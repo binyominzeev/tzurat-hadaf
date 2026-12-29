@@ -137,6 +137,25 @@ class SharedTorahRangeTests(unittest.TestCase):
             with self.subTest(start=start, end=end), self.assertRaises(ValueError):
                 app.shared_torah_sources(self.sources, start, end, self.shape)
 
+    def test_selecting_another_book_updates_all_source_references(self):
+        self.sources["extra_1"]["title"] = "Rashi on Genesis"
+        updated = app.shared_torah_sources(
+            self.sources, "1:1", "1:2", self.shape, "Exodus",
+        )
+        self.assertEqual(updated["main"]["url"], "https://www.sefaria.org/Exodus.1.1-2")
+        self.assertEqual(updated["main"]["title"], "Exodus")
+        self.assertEqual(
+            updated["abudraham"]["url"],
+            "https://www.sefaria.org/Chizkuni%2C_Exodus.1.1-2",
+        )
+        self.assertEqual(updated["abudraham"]["section_ref"], "Chizkuni, Exodus")
+        self.assertEqual(
+            updated["extra_1"]["url"],
+            "https://www.sefaria.org/Rashi_on_Exodus.1.1-2",
+        )
+        self.assertEqual(updated["extra_1"]["title"], "Rashi on Exodus")
+        self.assertEqual(self.sources["main"]["url"], "https://www.sefaria.org/Genesis.1.1-5")
+
     def test_fetch_checks_all_sources_even_if_main_is_not_first(self):
         updated = app.shared_torah_sources(self.sources, "1:1", "1:2", self.shape)
         reordered = {"extra_1": updated["extra_1"], "main": updated["main"],
